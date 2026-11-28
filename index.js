@@ -12,12 +12,66 @@ import { existsSync } from 'node:fs'
 import { listLibraries, trkbRoot } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
 import { init, query, status } from './lib/tree.js'
+import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
 
 export const name = 'tree-route-kb'
 
-/** 工具注册需要 tools 服务。 */
-export const inject = ['tools']
+/** 工具注册需要 tools 服务；webServer 用于给面板提供数据。 */
+export const inject = ['tools', 'webServer']
+
+/**
+ * 读取一个已建库目录内的文本文件，用于面板预览。
+ *
+ * 安全约束与 reveal 一致：只允许读已建库目录内的文件；
+ * 超过阈值的文件截断返回，避免把大文件塞进浏览器。
+ *
+ * @param {string} target 文件绝对路径
+ * @param {number} limit 最多返回多少字符
+ */
+async function readFileForPreview(target, limit = 4000) {
+  if (!target) return { error: '缺少 path' }
+  if (!isInsideLibrary(target)) return { error: '不在任何已建资料库目录之内' }
+  if (!existsSync(target)) return { error: `文件不存在：${target}` }
+
+  const { readFile, stat } = await import('node:fs/promises')
+  try {
+    const info = await stat(target)
+    if (!info.isFile()) return { error: '不是文件' }
+    // 超过 5MB 的文件不预览，避免卡住浏览器
+    if (info.size > 5 * 1024 * 1024) {
+      return { error: `文件过大（${(info.size / 1024 / 1024).toFixed(1)} MB），无法预览` }
+    }
+    const buf = await readFile(target)
+    let text
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    } catch {
+      try {
+        text = new TextDecoder('gb18030').decode(buf)
+      } catch {
+        text = new TextDecoder('utf-8').decode(buf)
+      }
+    }
+    // 含大量 NUL 视为二进制
+    const probe = text.slice(0, 2000)
+    if (probe.includes('\u0000')) return { error: '二进制文件，无法预览' }
+
+    const truncated = text.length > limit
+    return { text: truncated ? text.slice(0, limit) : text, truncated, size: info.size }
+  } catch (err) {
+    return { error: String(err?.message ?? err) }
+  }
+}
+
+/** 判断路径是否落在某个已建库目录之内。 */
+function isInsideLibrary(target) {
+  const normalized = String(target).replace(/\//g, '\\').toLowerCase()
+  return listLibraries().some((l) => {
+    const root = String(l.library_path).replace(/\//g, '\\').toLowerCase()
+    return normalized === root || normalized.startsWith(`${root}\\`)
+  })
+}
 
 /**
  * 在系统资源管理器里定位并选中一个文件。
@@ -27,13 +81,7 @@ export const inject = ['tools']
  */
 async function revealPath(target) {
   if (!target) return { ok: false, error: '缺少 path' }
-
-  const normalized = target.replace(/\//g, '\\').toLowerCase()
-  const allowed = listLibraries().some((l) => {
-    const root = String(l.library_path).replace(/\//g, '\\').toLowerCase()
-    return normalized === root || normalized.startsWith(`${root}\\`)
-  })
-  if (!allowed) return { ok: false, error: '不在任何已建资料库目录之内' }
+  if (!isInsideLibrary(target)) return { ok: false, error: '不在任何已建资料库目录之内' }
   if (!existsSync(target)) return { ok: false, error: `文件不存在：${target}` }
 
   const { spawn } = await import('node:child_process')
@@ -93,7 +141,20 @@ export function apply(ctx) {
       })
       if (typeof disposeReveal === 'function') ctx.effect(() => disposeReveal)
 
-      note('http routes registered: /trkb/state.json, /trkb/reveal')
+      // 文件内容预览（面板单击文件时用）
+      const disposeFile = webServer.register({
+        kind: 'exact',
+        path: '/trkb/file',
+        resource: async (request) => {
+          const url = new URL(request.url)
+          const limit = Number(url.searchParams.get('limit')) || 4000
+          const outcome = await readFileForPreview(url.searchParams.get('path') ?? '', limit)
+          return Response.json(outcome, { status: outcome.error ? 400 : 200 })
+        },
+      })
+      if (typeof disposeFile === 'function') ctx.effect(() => disposeFile)
+
+      note('http routes registered: /trkb/state.json, /trkb/reveal, /trkb/file')
     } catch (err) {
       note(`http route 注册失败：${err?.message ?? err}`)
     }
@@ -214,35 +275,10 @@ export function apply(ctx) {
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: { source: { type: 'string' } } },
-      render: (_args, value) => {
-        if (value.mode === 'both') {
-          return [{
-            type: 'text',
-            text: [
-              `【对照结果】${value.question}`,
-              `路由：${value.route.tokens_used} token，命中 ${value.route.hits} 条`,
-              `扁平：${value.flat.tokens_used} token，命中 ${value.flat.hits} 条`,
-              `token 比值 ${value.metrics.token_ratio}（<1 表示路由更省），召回重叠 ${value.metrics.recall_vs_flat}`,
-            ].join('\n'),
-          }]
-        }
-        const nav = (value.navigation ?? [])
-          .map((n) => `  L${n.level} ${n.chosen ?? '(未选中)'} ← ${n.reason}（置信 ${n.confidence}）`)
-          .join('\n')
-        const hits = (value.hits ?? [])
-          .map((h, i) => `  ${i + 1}. ${h.path}\n     ${h.snippet.slice(0, 160).replace(/\s+/g, ' ')}`)
-          .join('\n')
-        return [{
-          type: 'text',
-          text: [
-            `【${value.mode === 'flat' ? '扁平检索' : '路由导航'}】${value.question}`,
-            nav ? `导航路径：\n${nav}` : '',
-            value.fallback ? `已兜底：${value.fallback.reason}` : '',
-            hits ? `命中：\n${hits}` : '（无命中）',
-            `消耗约 ${value.tokens_used} token，耗时 ${value.elapsed_ms} ms`,
-          ].filter(Boolean).join('\n'),
-        }]
-      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: renderQueryResult({ source: 'trkb', ...value }),
+      }],
     },
     async execute(args) {
       const question = String(args.question ?? '').trim()
