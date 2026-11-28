@@ -26,6 +26,8 @@ export function apply(ctx) {
       '扫描目录、归一化文本、生成虚拟分区与分层导航图，并建立全文索引。',
       '索引写在 ~/.trkb/ 下，原始资料目录不会被写入。',
       'depth 控制录入深度：quick 只按目录分组不读正文；standard（默认）读正文提取语义标签；deep 更细。',
+      'allow_ai_slice 控制是否允许 AI 自行切分资料：true（默认）把长文档切成片段分别索引，',
+      '命中更精准但同一份文件可能在结果里出现多次；false 则整份文件作为一个整体索引，结果里一份文件只出现一次。',
     ].join(' '),
     parameters: {
       library_path: {
@@ -37,6 +39,10 @@ export function apply(ctx) {
         type: 'string',
         enum: ['quick', 'standard', 'deep'],
         description: '录入深度，默认 standard。',
+      },
+      allow_ai_slice: {
+        type: 'boolean',
+        description: '是否允许 AI 自行把一份资料切成多个片段：true（默认）检索更精准；false 整份文件作为整体索引。',
       },
     },
     output: {
@@ -57,6 +63,7 @@ export function apply(ctx) {
           `建库完成：${value.library_id}`,
           `资料目录 ${value.library_path}（${value.library_class} 库，${value.total_mb} MB）`,
           `索引 ${value.files_indexed} 个文件 / ${value.chunks} 个片段，${value.partitions} 个虚拟分区`,
+          `AI 自行切片：${value.allow_ai_slice ? '已开启（长文档切成片段，命中更精准）' : '已关闭（整份文件作为整体索引）'}`,
           `跳过 ${value.files_rejected} 个（格式不支持），无法解析 ${value.files_unreadable} 个`,
           `耗时 ${value.elapsed_ms} ms，索引位于 ${value.data_dir}`,
         ].join('\n'),
@@ -72,6 +79,7 @@ export function apply(ctx) {
       const result = await init({
         libraryPath,
         depth: args.depth ?? 'standard',
+        allowSlice: args.allow_ai_slice ?? true,
         log: (m) => progress.push(m),
       })
 
@@ -82,6 +90,7 @@ export function apply(ctx) {
         library_class: result.library_class,
         data_dir: result.data_dir,
         depth: result.depth,
+        allow_ai_slice: result.allow_slice,
         files_indexed: result.files_indexed,
         files_rejected: result.files_rejected,
         files_unreadable: result.files_unreadable,

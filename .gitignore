@@ -4,9 +4,13 @@ pnpm-lock.yaml
 
 # 索引运行时数据（绝不能提交）
 .trkb/
+.trkb-*
 *.db
 *.db-wal
 *.db-shm
+
+# 演示库的临时索引
+samples/.trkb-demo/
 
 # 系统文件
 .DS_Store

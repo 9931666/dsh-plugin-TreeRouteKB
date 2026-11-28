@@ -27,7 +27,7 @@
 ### 2.1 `trkb_init` — 建库 / 重建
 
 ```
-trkb_init({ library_path, depth?: 'quick'|'standard'|'deep', force?: boolean })
+trkb_init({ library_path, depth?: 'quick'|'standard'|'deep', allow_ai_slice?: boolean })
 ```
 
 **录入深度旋钮**（解决"首次建库要等很久"的劝退问题）：
@@ -37,6 +37,20 @@ trkb_init({ library_path, depth?: 'quick'|'standard'|'deep', force?: boolean })
 | `quick` | 只按目录结构 + 文件名聚类，不读正文 | 分钟级 |
 | `standard`（默认） | 读每份文件前 N 行做摘要 + 归一化 | 几十分钟 |
 | `deep` | 读全文生成能力标签 | 数小时 |
+
+**AI 切片开关 `allow_ai_slice`**（默认 `true`）：
+
+| 取值 | 行为 | 适用 |
+|---|---|---|
+| `true`（默认） | 长文档按 1200 字切成多个片段分别索引 | 检索更精准，但同一份文件可能在结果里出现多次 |
+| `false` | 整份文件作为一个片段索引 | 结果里一份文件只出现一次，适合"要整篇"的场景 |
+
+实测差异（4 个文件的演示库）：开启后 6 个片段，关闭后 4 个片段。
+
+**档位覆盖 `forceClass`**（仅内部用，给演示库）：
+
+`small` / `middle` / `large`。演示库文件太少会被自动判成 small，
+需要这个参数强制档位才能看到对应行为。
 
 **行为**：
 1. 分片扫描目录树（防内存溢出）
