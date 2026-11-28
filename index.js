@@ -12,8 +12,9 @@ import { existsSync } from 'node:fs'
 import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
 import { importDdl } from './lib/dbimport.js'
-import { detectClients, dumpSchema, fetchRowEstimates } from './lib/dbconnect.js'
-import { init, query, status } from './lib/tree.js'
+import { detectClients, dumpSchema, dumpSqliteSchema, fetchRowEstimates, sampleTableRows } from './lib/dbconnect.js'
+import { renderIndexReport } from './lib/dbindex.js'
+import { analyzeDatabaseMap, init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
 
@@ -333,22 +334,29 @@ export function apply(ctx) {
     name: 'trkb_db_import',
     description: [
       '把数据库的表结构导入成一个可路由的"数据库地图"资料库。',
-      '两种用法：',
+      '三种用法：',
       '  1. 传 sql_text：贴入 CREATE TABLE 语句（mysqldump --no-data 或 pg_dump --schema-only 导出）',
-      '  2. 传 connection：直连数据库拉取结构（需要本机装了 mysqldump / pg_dump）',
+      '  2. 传 database + 连接参数：直连 MySQL / PostgreSQL 拉取结构（需要本机装了 mysqldump / pg_dump）',
+      '  3. 传 file_path：直接读一个 SQLite 数据库文件（.db / .sqlite），零依赖，不需要任何客户端',
       '解析出表名、字段、主键、外键关联与注释，按业务域自动分组，生成分层导航。',
-      '之后可以用 trkb_query 问「订单和退款怎么关联」「商品库存存在哪张表」。',
-      '支持 MySQL 与 PostgreSQL。只读结构，不读取任何数据行。',
+      '没有外键约束的库也能用：会按 <表名>_id 的命名约定推断关联，并在结果里标明是推断的。',
+      '之后可以用 trkb_query 问「订单和退款怎么关联」「商品库存存在哪张表」，',
+      '用 trkb_db_analyze 看哪些外键列缺索引（慢查询线索）。',
+      '支持 MySQL、PostgreSQL、SQLite。只读结构，不读取任何数据行。',
     ].join(' '),
     parameters: {
       sql_text: {
         type: 'string',
-        description: 'DDL 文本（与 connection 二选一）。用 mysqldump --no-data 导出最省事。',
+        description: 'DDL 文本（与 database / file_path 三选一）。用 mysqldump --no-data 导出最省事。',
+      },
+      file_path: {
+        type: 'string',
+        description: 'SQLite 数据库文件路径（与 sql_text / database 三选一）。只读取建表语句，不碰数据。',
       },
       dialect: {
         type: 'string',
-        enum: ['mysql', 'postgres'],
-        description: '数据库类型，用 connection 方式时必填。',
+        enum: ['mysql', 'postgres', 'sqlite'],
+        description: '数据库类型；直连 MySQL/PG 时必填，读 SQLite 文件时默认 sqlite。',
       },
       title: {
         type: 'string',
@@ -377,8 +385,22 @@ export function apply(ctx) {
           `数据库地图已建立：${value.title}（${value.library_id}）`,
           value.source === 'connection'
             ? `来源：直连 ${value.dialect} 拉取结构`
-            : '来源：贴入的 DDL 文本',
+            : value.source === 'file'
+              ? `来源：SQLite 文件（零依赖读取）`
+              : '来源：贴入的 DDL 文本',
           `解析出 ${value.tables} 张表，归为 ${value.domains} 个业务域，${value.chunks} 个检索片段`,
+          // 关联数是最重要的健康指标：为 0 说明地图退化成表清单了
+          value.relations
+            ? `关联：${value.relations.total} 条`
+              + `（外键约束 ${value.relations.foreign_keys} / 按字段名推断 ${value.relations.inferred}）`
+              + (value.relations.isolated_tables?.length
+                ? `，${value.relations.isolated_tables.length} 张表没连上任何其他表`
+                : '')
+            : '',
+          value.index_analysis
+            ? `索引线索：${(value.index_analysis.high ?? 0) + (value.index_analysis.medium ?? 0) + (value.index_analysis.low ?? 0)} 条`
+              + `（严重 ${value.index_analysis.high ?? 0}），用 trkb_db_analyze 看详情`
+            : '',
           value.errors?.length ? `有 ${value.errors.length} 条语句未能解析：${value.errors.slice(0, 3).join('; ')}` : '',
           '',
           '现在可以用 trkb_query 提问了，比如：',
@@ -392,12 +414,22 @@ export function apply(ctx) {
     },
     async execute(args) {
       const sqlTextInput = String(args.sql_text ?? '').trim()
+      const filePath = String(args.file_path ?? '').trim()
       const useConnection = Boolean(args.connection === true || args.database)
 
       let sqlText = sqlTextInput
       let source = 'text'
       let dialect = args.dialect
       let rowEstimates = new Map()
+
+      // SQLite 文件模式：零依赖，直接读文件里的建表语句
+      if (!sqlText && filePath) {
+        if (!existsSync(filePath)) throw new Error(`文件不存在：${filePath}`)
+        const dumped = await dumpSqliteSchema(filePath)
+        sqlText = dumped.sql
+        source = 'file'
+        dialect = 'sqlite'
+      }
 
       // 直连模式：先用命令行客户端导出结构
       if (!sqlText && useConnection) {
@@ -434,7 +466,7 @@ export function apply(ctx) {
       }
 
       if (!sqlText) {
-        throw new Error('需要提供 sql_text（贴入 DDL）或 database（直连拉取）其中之一。')
+        throw new Error('需要提供 sql_text（贴入 DDL）、file_path（SQLite 文件）或 database（直连拉取）其中之一。')
       }
       if (!/CREATE\s+TABLE/i.test(sqlText)) {
         throw new Error('没有找到 CREATE TABLE 语句。请确认导出的是表结构而不是数据。')
@@ -444,7 +476,13 @@ export function apply(ctx) {
       const libId = `db-${Buffer.from(title).toString('hex').slice(0, 8)}`
       const dataDir = libraryDir(libId)
 
-      const result = await importDdl({ sqlText, dataDir, title, rowEstimates })
+      const result = await importDdl({
+        sqlText,
+        dataDir,
+        title,
+        rowEstimates,
+        dialect: dialect ?? undefined,
+      })
 
       upsertLibrary({
         library_id: result.library_id,
@@ -477,7 +515,135 @@ export function apply(ctx) {
         domains: result.domains,
         chunks: result.chunks,
         errors: result.errors,
+        relations: result.relations,
+        index_analysis: result.index_analysis,
         elapsed_ms: result.elapsed_ms,
+      }
+    },
+  }))
+
+  // ---- trkb_db_analyze ----------------------------------------------------
+  ctx.tools.register(defineTool({
+    name: 'trkb_db_analyze',
+    description: [
+      '分析一个数据库地图的索引与慢查询风险：从 CREATE TABLE 里的索引和列定义静态推断，',
+      '指出「哪些查询可能慢」——缺索引的外键列、低区分度列上的索引、与唯一约束重复的索引。',
+      '全部是只读静态推断：不连接数据库、不查数据、不执行 EXPLAIN。',
+      '结论是"值得检查的方向"，不是测出来的慢查询；真实结论仍要看 EXPLAIN。',
+      '需要在建图时生成，所以老库要先重新运行 trkb_db_import。',
+    ].join(' '),
+    parameters: {
+      library_id: { type: 'string', description: '数据库地图的库 ID 或标题；省略时用最近建库的那个。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: { source: { type: 'string' } } },
+      render: (_args, value) => [{
+        type: 'text',
+        text: renderIndexReport(value, { title: value.title }),
+      }],
+    },
+    async execute(args) {
+      return { source: 'trkb', ...analyzeDatabaseMap({ libraryId: args.library_id }) }
+    },
+  }))
+
+  // ---- trkb_db_sample -----------------------------------------------------
+  ctx.tools.register(defineTool({
+    name: 'trkb_db_sample',
+    description: [
+      '抽样预览几张表的真实数据（每张表 3 行），用来判断没有注释的字段到底是什么意思。',
+      '',
+      '**重要：这是唯一会读取数据行的功能，而且不落盘。**',
+      '· 只在用户明确要求"看一眼数据长什么样"时调用，不要为了建库而顺手调',
+      '· 结果只出现在本次返回里，不写索引、不写状态文件，退出即消失',
+      '· 每表最多 3 行、每格最多 120 字符，二进制列跳过',
+      '· 需要直连数据库（本机要有 mysql / psql 命令行客户端）',
+      '',
+      '如果只是要理解表结构，trkb_query 就够了——优先用它。',
+    ].join(' '),
+    parameters: {
+      dialect: {
+        type: 'string',
+        enum: ['mysql', 'postgres'],
+        required: true,
+        description: '数据库类型。',
+      },
+      tables: {
+        type: 'string',
+        required: true,
+        description: '要抽样的表名，逗号分隔，例如 "orders,order_items"。最多 5 张。',
+      },
+      host: { type: 'string', description: '主机地址，默认 127.0.0.1。' },
+      port: { type: 'integer', description: '端口，MySQL 默认 3306，PostgreSQL 默认 5432。' },
+      user: { type: 'string', required: true, description: '数据库用户名。' },
+      password: { type: 'string', description: '数据库密码，只通过环境变量传给子进程。' },
+      database: { type: 'string', required: true, description: '数据库名。' },
+      rows: { type: 'integer', description: '每张表抽几行，默认 3，最多 10。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => {
+        const lines = []
+        lines.push(`数据抽样：${value.table_count} 张表，每张 ${value.rows_per_table} 行`)
+        lines.push('（本次结果不落盘，不会进入索引）')
+        for (const [table, sample] of Object.entries(value.samples)) {
+          lines.push('')
+          lines.push(`── ${table}`)
+          if (!sample.rows?.length) {
+            lines.push('  （表里没有数据）')
+            continue
+          }
+          lines.push(`  字段：${sample.columns.join(', ')}`)
+          for (const row of sample.rows) {
+            const cells = Object.entries(row).map(([k, v]) => `${k}=${v === null ? 'NULL' : v}`)
+            lines.push(`  · ${cells.join(' | ')}`)
+          }
+        }
+        for (const [table, error] of Object.entries(value.errors ?? {})) {
+          lines.push('')
+          lines.push(`── ${table}  抽样失败：${error}`)
+        }
+        lines.push('')
+        lines.push('注意：样本不代表全表分布。要判断值域和异常，应该用 GROUP BY 查分布，而不是看三行。')
+        return [{ type: 'text', text: lines.join('\n') }]
+      },
+    },
+    async execute(args) {
+      const dialect = args.dialect
+      if (dialect !== 'mysql' && dialect !== 'postgres') {
+        throw new Error('dialect 必须是 mysql 或 postgres')
+      }
+      // 用户手工输入的表名列表，允许逗号/空格分隔
+      const tables = String(args.tables ?? '')
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 5)
+      if (tables.length === 0) throw new Error('tables 不能为空')
+
+      const clients = detectClients()
+      const bin = dialect === 'mysql' ? clients.mysqlClient : clients.psqlClient
+      if (!bin) {
+        throw new Error(
+          `没有找到 ${dialect === 'mysql' ? 'mysql' : 'psql'} 命令行客户端，无法抽样。\n`
+          + '也可以用数据库自带的客户端直接看几行，效果一样。',
+        )
+      }
+
+      const conn = {
+        host: args.host,
+        port: args.port,
+        user: args.user,
+        password: args.password,
+        database: args.database,
+      }
+      const result = await sampleTableRows(dialect, conn, tables, { rows: args.rows })
+      return {
+        table_count: tables.length,
+        rows_per_table: Math.min(Math.max(1, Number(args.rows ?? 3)), 10),
+        samples: result.samples,
+        errors: result.errors,
+        persisted: false,
       }
     },
   }))
@@ -500,10 +666,12 @@ export function apply(ctx) {
           `  pg_dump   : ${value.postgres ?? '未安装'}`,
           `  mysql     : ${value.mysqlClient ?? '未安装'}`,
           `  psql      : ${value.psqlClient ?? '未安装'}`,
+          `  SQLite    : 内置支持（node:sqlite，不需要任何客户端）`,
           '',
           (value.mysql && value.postgres)
             ? '两种数据库都支持直连。'
             : '缺少的工具无法直连，但仍可以用 trkb_db_import 的 sql_text 参数贴入结构。',
+          'SQLite 库直接把 .db 文件路径传给 trkb_db_import 的 file_path 即可，零安装。',
         ].join('\n'),
       }],
     },
