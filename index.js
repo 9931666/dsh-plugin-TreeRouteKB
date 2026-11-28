@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
 import { importDdl } from './lib/dbimport.js'
-import { detectClients, dumpSchema } from './lib/dbconnect.js'
+import { detectClients, dumpSchema, fetchRowEstimates } from './lib/dbconnect.js'
 import { init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
@@ -397,6 +397,7 @@ export function apply(ctx) {
       let sqlText = sqlTextInput
       let source = 'text'
       let dialect = args.dialect
+      let rowEstimates = new Map()
 
       // 直连模式：先用命令行客户端导出结构
       if (!sqlText && useConnection) {
@@ -412,16 +413,24 @@ export function apply(ctx) {
             + `  2. 用 trkb_db_import 的 sql_text 参数贴入导出的结构`,
           )
         }
-        const dumped = await dumpSchema(args.dialect, {
+        const conn = {
           host: args.host,
           port: args.port,
           user: args.user,
           password: args.password,
           database: args.database,
           schema: args.schema,
-        })
+        }
+        const dumped = await dumpSchema(args.dialect, conn)
         sqlText = dumped.sql
         source = 'connection'
+
+        // 顺带取一次表规模估算，让地图能标出热点表
+        try {
+          rowEstimates = await fetchRowEstimates(args.dialect, conn)
+        } catch {
+          // 拿不到不影响主流程
+        }
       }
 
       if (!sqlText) {
@@ -435,7 +444,7 @@ export function apply(ctx) {
       const libId = `db-${Buffer.from(title).toString('hex').slice(0, 8)}`
       const dataDir = libraryDir(libId)
 
-      const result = await importDdl({ sqlText, dataDir, title })
+      const result = await importDdl({ sqlText, dataDir, title, rowEstimates })
 
       upsertLibrary({
         library_id: result.library_id,
