@@ -311,12 +311,19 @@ window.__ModuleLoader__.load({
         let files = 0
         let bytes = 0
         let chunks = 0
+        let dbCount = 0
+        let tableCount = 0
         for (const l of libraries) {
-          files += l.files ?? 0
-          bytes += l.bytes ?? 0
           chunks += l.chunks ?? 0
+          if (l.kind === 'database') {
+            dbCount += 1
+            tableCount += l.files ?? 0
+          } else {
+            files += l.files ?? 0
+            bytes += l.bytes ?? 0
+          }
         }
-        return { files, bytes, chunks, count: libraries.length }
+        return { files, bytes, chunks, count: libraries.length, dbCount, tableCount }
       }, [libraries])
 
       const onToggle = useCallback((path) => {
@@ -382,12 +389,15 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.stat },
               h('span', { style: styles.statValue }, String(allStats.count)),
               h('span', { style: styles.statLabel }, '资料库')),
-            h('div', { style: styles.stat },
+            allStats.dbCount > 0 ? h('div', { style: styles.stat },
+              h('span', { style: styles.statValue }, String(allStats.tableCount)),
+              h('span', { style: styles.statLabel }, '数据表')) : null,
+            allStats.files > 0 ? h('div', { style: styles.stat },
               h('span', { style: styles.statValue }, String(allStats.files)),
-              h('span', { style: styles.statLabel }, '已索引文件')),
-            h('div', { style: styles.stat },
+              h('span', { style: styles.statLabel }, '文件')) : null,
+            allStats.bytes > 0 ? h('div', { style: styles.stat },
               h('span', { style: styles.statValue }, formatBytes(allStats.bytes)),
-              h('span', { style: styles.statLabel }, '资料总量')),
+              h('span', { style: styles.statLabel }, '资料总量')) : null,
             h('div', { style: styles.stat },
               h('span', { style: styles.statValue }, String(allStats.chunks)),
               h('span', { style: styles.statLabel }, '检索片段')),
@@ -407,33 +417,50 @@ window.__ModuleLoader__.load({
         libraries.length > 0 ? h('div', { style: styles.columns },
           // ---- 左栏：资料库列表 ----
           h('div', { style: styles.colLeft },
-            libraries.map((lib) => h('div', {
-              key: lib.library_id,
-              style: {
-                ...styles.card,
-                cursor: 'pointer',
-                ...(lib.library_id === selectedId ? styles.cardActive : {}),
+            libraries.map((lib) => {
+              const isDb = lib.kind === 'database'
+              const displayName = isDb
+                ? String(lib.library_path ?? '').replace(/^数据库[：:]/, '')
+                : (lib.library_path.split(/[\\/]/).filter(Boolean).pop() || lib.library_path)
+
+              return h('div', {
+                key: lib.library_id,
+                style: {
+                  ...styles.card,
+                  cursor: 'pointer',
+                  ...(lib.library_id === selectedId ? styles.cardActive : {}),
+                },
+                onClick: () => { setSelectedId(lib.library_id); setPreview(null); setKeyword('') },
               },
-              onClick: () => { setSelectedId(lib.library_id); setPreview(null); setKeyword('') },
-            },
-              h('div', { style: styles.cardTitle },
-                h('span', null, lib.library_path.split(/[\\/]/).filter(Boolean).pop() || lib.library_path),
-                h('span', { style: lib.library_id === selectedId ? styles.badgeAccent : styles.badge },
-                  lib.library_class),
-              ),
-              h('div', { style: styles.row },
-                h('span', { style: styles.label }, '文件 / 分区'),
-                h('span', null, `${lib.files} / ${lib.partitions}`)),
-              h('div', { style: styles.row },
-                h('span', { style: styles.label }, '体量 / 片段'),
-                h('span', null, `${formatBytes(lib.bytes)} / ${lib.chunks}`)),
-              h('div', { style: styles.row },
-                h('span', { style: styles.label }, '建库时间'),
-                h('span', null, formatTime(lib.built_at))),
-              h('div', { style: { ...styles.row, marginTop: 3 } },
-                h('span', { style: styles.label }, '路径'),
-                h('span', { style: styles.mono }, lib.library_path)),
-            )),
+                h('div', { style: styles.cardTitle },
+                  h('span', { style: { display: 'flex', alignItems: 'center', gap: 5 } },
+                    h('span', null, isDb ? '🗄' : '📁'),
+                    displayName,
+                  ),
+                  h('span', { style: lib.library_id === selectedId ? styles.badgeAccent : styles.badge },
+                    isDb ? '数据库' : '文件'),
+                  isDb && lib.dialect
+                    ? h('span', { style: styles.badge }, lib.dialect)
+                    : null,
+                ),
+                h('div', { style: styles.row },
+                  h('span', { style: styles.label }, isDb ? '表 / 域' : '文件 / 分区'),
+                  h('span', null, `${lib.files} / ${lib.partitions}`)),
+                h('div', { style: styles.row },
+                  h('span', { style: styles.label }, isDb ? '视图与函数' : '体量 / 片段'),
+                  isDb
+                    ? h('span', null, String(Math.max(0, lib.chunks - lib.files)))
+                    : h('span', null, `${formatBytes(lib.bytes)} / ${lib.chunks}`)),
+                h('div', { style: styles.row },
+                  h('span', { style: styles.label }, isDb ? '导入方式' : '建库时间'),
+                  h('span', null, isDb
+                    ? (lib.source === 'connection' ? '直连拉取' : '贴入 DDL')
+                    : formatTime(lib.built_at))),
+                h('div', { style: { ...styles.row, marginTop: 3 } },
+                  h('span', { style: styles.label }, isDb ? '来源' : '路径'),
+                  h('span', { style: styles.mono }, lib.library_path)),
+              )
+            }),
           ),
 
           // ---- 右栏：文档树 + 预览 ----
@@ -466,7 +493,12 @@ window.__ModuleLoader__.load({
                 }, expanded.size > 0 ? '全部收起' : '全部展开'),
                 h('button', {
                   style: styles.btnPrimary,
-                  onClick: () => ask(`用 trkb_query 在「${current.library_path.split(/[\\/]/).filter(Boolean).pop()}」里查：`),
+                  onClick: () => {
+                    const name = current.kind === 'database'
+                      ? String(current.library_path ?? '').replace(/^数据库[：:]/, '')
+                      : (current.library_path.split(/[\\/]/).filter(Boolean).pop() || '')
+                    ask(`用 trkb_query 在「${name}」里查：`)
+                  },
                 }, '去对话中查询'),
               ),
 
