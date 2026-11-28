@@ -1,6 +1,6 @@
-# TreeRouteKB · 树途知识库
+# TreeRouteKB · 树途资料库
 
-> **路由优先的本地知识导航** —— 不把资料灌进对话，而是给 AI 一张分层导航图，让它逐层解引用、按需读取。
+> **把有明确结构的资料变成 AI 可以逐层导航的地图。**
 
 [English](README.en.md) | **简体中文**
 
@@ -8,118 +8,126 @@
 
 ## 这是什么
 
-本地知识库的传统做法有两条路：**全量灌入**（上下文爆炸、token 成本失控）或**扁平 RAG**（没有人工可控的领域边界，索引随资料膨胀变成另一堆黑文本）。
+**主打场景：数据库地图。**
 
-TreeRouteKB 走第三条路：**路由优先**。
+给 AI 一份陌生的数据库结构，它只能靠猜表名、写错 SQL、反复试错。
+TreeRouteKB 把 schema 变成一棵可导航的树，让 AI 直接知道该查哪张表、怎么 join。
 
-- **建库时**，把资料聚成虚拟分区，自底向上生成一张分层导航图（每个节点带能力标签、排除标签、触发词、token 预算）
-- **查询时**，AI 从根图出发，逐层解引用、逐层收窄候选，锁定分支后才在叶子做局部召回
-- **全过程可审计**：每次查询都返回导航路径——读了哪几层、选了哪个分支、为什么、置信度多少
+```
+trkb_db_import({ dialect: "postgres", host, user, database, title: "电商系统" })
+        ↓
+电商系统
+├── 订单域   能力：下单、支付、退款
+│   ├── orders（约 830.0k 行）
+│   ├── order_items（约 2.4M 行）
+│   └── refunds（约 18.0k 行）
+├── 商品域   能力：库存、类目、价格
+│   └── products（约 3.2k 行）
+└── 视图与函数
+    └── v_customer_orders   用途：累计、求和 | 来源于 customers、orders
+        ↓
+trkb_query({ question: "订单里买了什么商品" })
+        ↓
+导航：订单主表 → order_items
+关联：order_id → orders(id)
+      product_id → products(id)
+```
 
-## 三档体量，三种价值
+**不用猜，直接知道表怎么连。**
 
-| 体量 | 定位 | 你能得到什么 |
-|---|---|---|
-| **Small**（≤ 几十 MB） | 透明性 / 演示 / 入门 | 看得见 AI 每一步读了什么、为什么选这个分支 |
-| **Middle**（几百 MB ~ 数 GB） | 性能收益出现 | 省 token 从这一档开始明显 |
-| **Large**（≥ 10 GB） | 唯一可行方案 | 这个体量下，不靠路由基本跑不动 |
+### 为什么做这个
 
-## 核心特性
+没人会去背 50 张表的结构。但接手项目、改需求、排查数据问题时，
+又必须知道表和表怎么连。
 
-- **虚拟分区**：AI 聚类出的分区是逻辑结构，**不改动你的原始目录**，不迁移任何文件
-- **索引外置**：所有索引存在 `~/.trkb/` 下，**原始资料目录零写入**
-- **中文优先**：内置中文感知的 bigram 分词（FTS5 自带分词器对中文完全无效）
-- **零依赖**：只用 Node.js 标准库 —— SQLite 用 `node:sqlite`，docx 用 `zlib` + 内置 ZIP 解析
-- **双轨索引**：机器读 JSON manifest，人读结构化 Markdown
-- **录入深度旋钮**：`quick` / `standard` / `deep`，按需权衡建库时间与索引质量
+这是一个工具应该解决的问题——**而且不存在「学会就不需要」的悖论**。
 
-## 支持的文件格式
+### 次要场景：文件资料库
 
-**开箱即用**：Markdown、纯文本、Word（`.docx`）、RST、常见源代码与配置文件、**Skill 包**（含 `SKILL.md` 的目录）
+也支持把文档目录建成同样的分层导航，适用于几百 MB 以上的大型资料库，
+或接手别人留下的资料库。
 
-**需要外部工具**：`.pdf`、`.doc`（当前版本只留接口，尚未解析）
+**不适合**：自己整理过的小型笔记库。那种情况下整理本身就已经解决了问题。
 
-**明确不支持**：图片、扫描件、压缩包、音视频、二进制、数据库文件、Excel、PowerPoint、Jupyter、LaTeX
+## 支持的能力
+
+### 数据库地图
+
+| 能力 | 说明 |
+|---|---|
+| MySQL / PostgreSQL | 两种方言都支持 |
+| 贴入 DDL | `mysqldump --no-data` 或 `pg_dump --schema-only` 的输出 |
+| 直连拉取 | 自动调用本机 `mysqldump` / `pg_dump`，**零依赖** |
+| 表规模估算 | 地图上标出 `orders（约 830.0k 行）`，判断该不该加索引 |
+| 视图解析 | 提取来源表与语义（SUM→累计、COUNT→统计） |
+| 存储过程 / 函数 | 只取签名 |
+| 多 schema | 单 schema 两层，多 schema 自动插一层 |
+| 关联扩展 | 问「订单和支付怎么关联」时同时返回两张表 |
+
+### 文件资料库
+
+Markdown、纯文本、Word（`.docx`）、源代码、Skill 包。
+
+## 性能与依赖
+
+- **零第三方运行时依赖**：只用 Node.js 标准库
+- SQLite 用 `node:sqlite`（Node 22+ 内置）
+- `.docx` 用内置 ZIP 解析
+- 数据库连接复用系统命令行客户端，不引入驱动
+- 中文检索用应用层 bigram 分词（FTS5 自带分词器对中文完全无效）
 
 ## 快速开始
 
 ```bash
-# 1. 安装（在 DSH 插件管理器里）
-#    把本目录作为本地 bundle 安装
+# 1. 在 DSH 插件管理器里作为本地 bundle 安装
 
-# 2. 建库
-trkb_init({ library_path: "D:/我的笔记", depth: "standard" })
+# 2. 建数据库地图（直连）
+trkb_db_import({ dialect: "mysql", host: "127.0.0.1", user: "root", database: "shop", title: "电商系统" })
 
-# 3. 查询
-trkb_query({ question: "红黑树怎么删除节点" })
+# 或者贴入 DDL
+trkb_db_import({ sql_text: "CREATE TABLE users (...)", title: "电商系统" })
 
-# 4. 查看状态
-trkb_status()
+# 3. 提问
+trkb_query({ question: "订单和退款是怎么关联的" })
+
+# 4. 检查环境
+trkb_db_check()
 ```
 
-也可以直接对 AI 说：「帮我给 `D:\我的笔记` 建一个知识库」。
+也可以直接对 AI 说：「这是我的数据库结构，帮我建一个地图」然后贴入 SQL。
 
-## 工具接口
+## 界面
 
-### `trkb_init` — 建库 / 重建
+安装后在左侧栏出现「树途资料库」入口：
 
-```json
-{
-  "library_path": "D:/我的笔记",
-  "depth": "quick | standard | deep"
-}
-```
-
-### `trkb_query` — 路由查询
-
-```json
-{
-  "question": "红黑树怎么删除节点",
-  "mode": "route | flat | both",
-  "limit": 8
-}
-```
-
-`mode` 说明：
-- `route`（默认）—— 分层路由导航
-- `flat` —— 全库无差别检索（对照组）
-- `both` —— 并排对比，给出 token 比值与召回覆盖率
-
-### `trkb_status` — 库状态
-
-```json
-{ "library_id": "可选，只看某一个库" }
-```
-
-## 项目状态
-
-**v0.1.0 — 原型可用，但核心收益假设尚未在真实语料上验证。**
-
-已实现：扫描、归一化、分区、分层 manifest、路由查询、扁平对照、DSH 面板。
-
-**已知的实测结果**（详见 [EXPERIMENT-LOG.md](EXPERIMENT-LOG.md)）：在 3 MB 代码语料上，路由的 token 比值 1.19、召回覆盖 0.425，**未达设计目标**。原因是该语料只有 3 个分区、语义边界混乱，路由无法有效收窄候选。**结论不能推广到大型中文语料。**
+- 库列表区分「文件」与「数据库」，数据库库显示表数、域数、导入方式
+- 数据库地图的树可展开：schema → 业务域 → 表
+- 文件库的树可展开，**单击预览内容，双击在资源管理器定位**
+- 文件名筛选、全部展开/收起
 
 ## 已知限制
 
-1. 不支持图片、扫描件、压缩包、音视频、Office（除 .docx）、数据库文件
-2. 超大单文件（> 10 MB 文本）会被跳过
-3. 库整体移动或复制后不会自动识别，需重新建库
-4. 模型可绕过路由工具直接读文件——这是特性，路由是快速路径，直接读是兜底路径
-5. 每次建库都是全量重建，暂不支持增量更新
-6. `.docx` 只提取正文，表格结构、样式、图片会丢失
-7. 单个汉字的查询（如单独查「树」）可能命中不佳，建议用两字以上的词
+1. 只做**结构**解析，**不执行任何 SQL**，不读取数据行
+2. `.pdf` / `.doc` 文件资料需要外部工具，当前只留接口
+3. 不支持图片、压缩包、音视频、Excel、PowerPoint
+4. 每次导入都是全量重建，不支持增量同步表结构
+5. 表规模用的是数据库的估算值（`information_schema` / `pg_class`），不是精确 `count(*)`
+6. 单个汉字的查询可能命中不佳，建议用两字以上的词
 
 ## 文档
 
-- [v0-SCOPE.md](v0-SCOPE.md) —— v0 范围定义、协议规范、中文分词实测结论
-- [DEFERRED.md](DEFERRED.md) —— 暂缓功能的决策存档（含为什么暂缓、将来怎么加）
-- [EXPERIMENT-LOG.md](EXPERIMENT-LOG.md) —— 对照实验记录，含未达标结论
+- [docs/DETAIL.md](docs/DETAIL.md) —— 插件详情页
+- [documents/POSITIONING.md](documents/POSITIONING.md) —— 产品定位与论证
+- [documents/HANDOFF.md](documents/HANDOFF.md) —— 开发交接文档
+- [documents/EXPERIMENT-LOG.md](documents/EXPERIMENT-LOG.md) —— 对照实验记录
 
 ## 致谢
 
-设计参考了 `cankao/` 目录下的开源项目：docshelf-mcp、knowledge-vault、dsh-kb-lite、dsh-knowledge-lite、dsh-static-kb、local-knowledge-base。
+设计参考了 `cankao/` 下的开源项目：docshelf-mcp、knowledge-vault、dsh-kb-lite、
+dsh-knowledge-lite、dsh-static-kb、local-knowledge-base。
 
-**本原型不 fork 任何一个仓库**，只借鉴了目录扫描、索引生成、插件工具绑定、manifest 治理的思路。
+**本原型不 fork 任何一个仓库**，只借鉴了目录扫描、索引生成、插件工具绑定、
+manifest 治理的思路。
 
 ## 许可
 
