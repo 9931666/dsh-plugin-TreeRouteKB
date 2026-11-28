@@ -12,7 +12,7 @@ import { existsSync, statSync } from 'node:fs'
 import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
 import { importDdl } from './lib/dbimport.js'
-import { detectClients, dumpSchema, dumpSqliteSchema, fetchRowEstimates, sampleTableRows } from './lib/dbconnect.js'
+import { detectClients, dumpSchema, dumpSqliteSchema, fetchRowEstimates, fetchViewDefinitions, sampleTableRows } from './lib/dbconnect.js'
 import { renderIndexReport } from './lib/dbindex.js'
 import { analyzeDatabaseMap, init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
@@ -597,6 +597,8 @@ export function apply(ctx) {
       let source = 'text'
       let dialect = args.dialect
       let rowEstimates = new Map()
+      // MySQL 直连时补查到的视图真实定义：视图名 → SELECT 语句
+      let viewDefinitions = new Map()
 
       // SQLite 文件模式：零依赖，直接读文件里的建表语句
       if (!sqlText && filePath) {
@@ -639,6 +641,17 @@ export function apply(ctx) {
         } catch {
           // 拿不到不影响主流程
         }
+
+        // MySQL 的 mysqldump 只导出视图的**占位定义**
+        //（`SELECT 1 AS id` 这种，没有 FROM），来源表和语义都丢了。
+        // 额外查一次 information_schema.views 把真实定义补回来。
+        if (args.dialect === 'mysql') {
+          try {
+            viewDefinitions = await fetchViewDefinitions(conn)
+          } catch {
+            // 拿不到就退回占位定义：视图名字仍然会在图上
+          }
+        }
       }
 
       if (!sqlText) {
@@ -658,6 +671,7 @@ export function apply(ctx) {
         title,
         rowEstimates,
         dialect: dialect ?? undefined,
+        viewDefinitions,
       })
 
       upsertLibrary({
