@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
 import { importDdl } from './lib/dbimport.js'
+import { detectClients, dumpSchema } from './lib/dbconnect.js'
 import { init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
@@ -331,23 +332,34 @@ export function apply(ctx) {
   ctx.tools.register(defineTool({
     name: 'trkb_db_import',
     description: [
-      '把数据库的表结构（DDL）导入成一个可路由的"数据库地图"资料库。',
-      '解析 CREATE TABLE 语句，提取表名、字段、主键、外键关联与注释，',
-      '按业务域自动分组，生成和普通资料库一样的分层导航。',
+      '把数据库的表结构导入成一个可路由的"数据库地图"资料库。',
+      '两种用法：',
+      '  1. 传 sql_text：贴入 CREATE TABLE 语句（mysqldump --no-data 或 pg_dump --schema-only 导出）',
+      '  2. 传 connection：直连数据库拉取结构（需要本机装了 mysqldump / pg_dump）',
+      '解析出表名、字段、主键、外键关联与注释，按业务域自动分组，生成分层导航。',
       '之后可以用 trkb_query 问「订单和退款怎么关联」「商品库存存在哪张表」。',
-      '支持 MySQL 与 PostgreSQL 两种方言。只做静态解析，不执行任何 SQL。',
-      '用户可以用 mysqldump --no-data 或 pg_dump --schema-only 导出结构后贴入。',
+      '支持 MySQL 与 PostgreSQL。只读结构，不读取任何数据行。',
     ].join(' '),
     parameters: {
       sql_text: {
         type: 'string',
-        required: true,
-        description: 'DDL 文本内容（CREATE TABLE 语句）。',
+        description: 'DDL 文本（与 connection 二选一）。用 mysqldump --no-data 导出最省事。',
+      },
+      dialect: {
+        type: 'string',
+        enum: ['mysql', 'postgres'],
+        description: '数据库类型，用 connection 方式时必填。',
       },
       title: {
         type: 'string',
         description: '资料库名称，例如「电商系统」。默认「数据库地图」。',
       },
+      host: { type: 'string', description: 'connection 方式：主机地址，默认 127.0.0.1。' },
+      port: { type: 'integer', description: 'connection 方式：端口，MySQL 默认 3306，PostgreSQL 默认 5432。' },
+      user: { type: 'string', description: 'connection 方式：数据库用户名。' },
+      password: { type: 'string', description: 'connection 方式：数据库密码。只通过环境变量传给子进程，不会出现在命令行里。' },
+      database: { type: 'string', description: 'connection 方式：数据库名。' },
+      schema: { type: 'string', description: 'connection 方式（PostgreSQL）：只导入某个 schema，默认全部。' },
     },
     output: {
       schema: {
@@ -363,6 +375,9 @@ export function apply(ctx) {
         type: 'text',
         text: [
           `数据库地图已建立：${value.title}（${value.library_id}）`,
+          value.source === 'connection'
+            ? `来源：直连 ${value.dialect} 拉取结构`
+            : '来源：贴入的 DDL 文本',
           `解析出 ${value.tables} 张表，归为 ${value.domains} 个业务域，${value.chunks} 个检索片段`,
           value.errors?.length ? `有 ${value.errors.length} 条语句未能解析：${value.errors.slice(0, 3).join('; ')}` : '',
           '',
@@ -376,14 +391,47 @@ export function apply(ctx) {
       }],
     },
     async execute(args) {
-      const sqlText = String(args.sql_text ?? '').trim()
-      if (!sqlText) throw new Error('sql_text 不能为空')
+      const sqlTextInput = String(args.sql_text ?? '').trim()
+      const useConnection = Boolean(args.connection === true || args.database)
+
+      let sqlText = sqlTextInput
+      let source = 'text'
+      let dialect = args.dialect
+
+      // 直连模式：先用命令行客户端导出结构
+      if (!sqlText && useConnection) {
+        if (!args.dialect) throw new Error('直连模式需要指定 dialect（mysql 或 postgres）')
+        const clients = detectClients()
+        const hasClient = args.dialect === 'mysql' ? clients.mysql : clients.postgres
+        if (!hasClient) {
+          const need = args.dialect === 'mysql' ? 'mysqldump' : 'pg_dump'
+          throw new Error(
+            `没有找到 ${need}，无法直连数据库。\n`
+            + `两种解决办法：\n`
+            + `  1. 安装 ${args.dialect === 'mysql' ? 'MySQL' : 'PostgreSQL'} 客户端并加入 PATH\n`
+            + `  2. 用 trkb_db_import 的 sql_text 参数贴入导出的结构`,
+          )
+        }
+        const dumped = await dumpSchema(args.dialect, {
+          host: args.host,
+          port: args.port,
+          user: args.user,
+          password: args.password,
+          database: args.database,
+          schema: args.schema,
+        })
+        sqlText = dumped.sql
+        source = 'connection'
+      }
+
+      if (!sqlText) {
+        throw new Error('需要提供 sql_text（贴入 DDL）或 database（直连拉取）其中之一。')
+      }
       if (!/CREATE\s+TABLE/i.test(sqlText)) {
-        throw new Error('没有找到 CREATE TABLE 语句。请贴入建表语句，或用 mysqldump --no-data 导出结构。')
+        throw new Error('没有找到 CREATE TABLE 语句。请确认导出的是表结构而不是数据。')
       }
 
       const title = String(args.title ?? '数据库地图').trim()
-      // 用标题派生索引目录，同一个标题重建会覆盖
       const libId = `db-${Buffer.from(title).toString('hex').slice(0, 8)}`
       const dataDir = libraryDir(libId)
 
@@ -406,18 +454,52 @@ export function apply(ctx) {
         rejected: 0,
         unreadable: 0,
         kind: 'database',
+        dialect: dialect ?? 'unknown',
+        source,
       })
       try { writeState({ withTrees: false }) } catch { /* 状态文件写失败不影响导入 */ }
 
       return {
         library_id: result.library_id,
         title,
+        source,
+        dialect: dialect ?? 'unknown',
         tables: result.tables,
         domains: result.domains,
         chunks: result.chunks,
         errors: result.errors,
         elapsed_ms: result.elapsed_ms,
       }
+    },
+  }))
+
+  // ---- trkb_db_check ------------------------------------------------------
+  ctx.tools.register(defineTool({
+    name: 'trkb_db_check',
+    description: [
+      '检查本机是否装了数据库客户端（mysqldump / pg_dump），',
+      '以及直连数据库需要哪些条件。在用户想直连数据库但失败时先用它排查。',
+    ].join(' '),
+    parameters: {},
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{
+        type: 'text',
+        text: [
+          '数据库客户端检查结果：',
+          `  mysqldump : ${value.mysql ?? '未安装'}`,
+          `  pg_dump   : ${value.postgres ?? '未安装'}`,
+          `  mysql     : ${value.mysqlClient ?? '未安装'}`,
+          `  psql      : ${value.psqlClient ?? '未安装'}`,
+          '',
+          (value.mysql && value.postgres)
+            ? '两种数据库都支持直连。'
+            : '缺少的工具无法直连，但仍可以用 trkb_db_import 的 sql_text 参数贴入结构。',
+        ].join('\n'),
+      }],
+    },
+    async execute() {
+      return detectClients()
     },
   }))
 
