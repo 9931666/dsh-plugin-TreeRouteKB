@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "树途知识库",
+    "description": "路由优先的本地知识导航：为资料库生成分层导航图，AI 逐层解引用按需读取，把检索的 token 消耗压到最低。支持 Markdown、纯文本、Word、源代码与 Skill 包，索引外置不修改原始资料。",
+    "detail": "docs/DETAIL.md"
+  }
+}

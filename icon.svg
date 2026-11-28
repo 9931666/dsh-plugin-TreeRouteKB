@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="TreeRouteKB">
+  <rect width="64" height="64" rx="14" fill="#1f6feb"/>
+  <g stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M32 50V30"/>
+    <path d="M32 30 18 22"/>
+    <path d="M32 30l14-8"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="32" cy="13" r="5"/>
+    <circle cx="18" cy="22" r="4"/>
+    <circle cx="46" cy="22" r="4"/>
+    <circle cx="32" cy="50" r="4.5"/>
+  </g>
+</svg>

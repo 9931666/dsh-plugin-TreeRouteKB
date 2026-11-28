@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "TreeRouteKB",
+    "description": "Routing-first local knowledge navigation: build a layered navigation map over your documents so the AI dereferences it layer by layer and reads only what it needs, keeping retrieval token cost low. Handles Markdown, plain text, Word, source code and skill packages; the index lives outside your documents and never modifies them.",
+    "detail": "docs/DETAIL.md"
+  }
+}
