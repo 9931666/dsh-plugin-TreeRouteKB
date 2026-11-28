@@ -4,6 +4,8 @@
 
 **English** | [简体中文](README.md)
 
+![TreeRouteKB panel](docs/preview.png)
+
 ---
 
 ## What this is

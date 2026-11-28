@@ -1,16 +1,16 @@
 // 端到端验证：数据库导入工具 → 查询能否回答问题。
-process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-e2e'
+process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-e2e'
 
 import { readFileSync } from 'node:fs'
 
-import { importDdl } from '../lib/dbimport.js'
-import { libraryDir, upsertLibrary } from '../lib/config.js'
-import { query } from '../lib/tree.js'
-import { renderQueryResult } from '../lib/render.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { libraryDir, upsertLibrary } from '../../lib/config.js'
+import { query } from '../../lib/tree.js'
+import { renderQueryResult } from '../../lib/render.js'
 
 const CASES = [
-  { file: 'samples/sql/mysql-shop.sql', title: '电商系统', libId: 'db-e2e-shop' },
-  { file: 'samples/sql/postgres-cms.sql', title: '内容管理', libId: 'db-e2e-cms' },
+  { file: 'dev/samples/sql/mysql-shop.sql', title: '电商系统', libId: 'db-e2e-shop' },
+  { file: 'dev/samples/sql/postgres-cms.sql', title: '内容管理', libId: 'db-e2e-cms' },
 ]
 
 for (const c of CASES) {

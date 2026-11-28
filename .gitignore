@@ -1,35 +1,46 @@
-# 依赖
+# ============================================================
+# TreeRouteKB .gitignore
+#
+# 顶层分两类：
+#   发布物  —— index.js / client.js / lib/ / locale/ / docs/ / icon.svg
+#              以及 package.json、cordis.patch.yml、README、LICENSE
+#   开发物  —— dev/ 下的一切（脚本、样例、内部文档、演示库）
+#   第三方  —— cankao/
+# 详见 dev/documents/STRUCTURE.md
+# ============================================================
+
+# ---- 依赖 ----
 node_modules/
 pnpm-lock.yaml
 
-# 索引运行时数据（绝不能提交）
+# ---- 索引运行时数据（绝不能提交）----
 .trkb/
 .trkb-*
+*/.trkb/
+*/.trkb-*
 *.db
 *.db-wal
 *.db-shm
 
-# 演示库的临时索引
-samples/.trkb-demo/
+# ---- npm 打包产物 ----
+*.tgz
 
-# 系统文件
+# ---- 第三方参考源码（体积大，按需单独下载）----
+# 若希望仓库自包含，可删掉这一行
+cankao/
+
+# ---- 系统文件 ----
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# 编辑器
+# ---- 编辑器 ----
 .vscode/
 .idea/
 *.swp
 
-# 临时与探测
+# ---- 临时与探测 ----
 _probe/
 _tmp*
 *.log
-
-# 参考源码包（体积大，按需单独下载）
-# 若希望仓库自包含，可删掉下面两行
-cankao/
-
-# npm 打包产物
-*.tgz
+~$*

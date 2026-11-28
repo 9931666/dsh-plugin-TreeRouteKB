@@ -6,9 +6,9 @@
 // 用法：node scripts/test-dbindex.mjs
 import { readFileSync } from 'node:fs'
 
-import { parseDdl } from '../lib/dbddl.js'
-import { buildRelations } from '../lib/relation.js'
-import { analyzeIndexes } from '../lib/dbindex.js'
+import { parseDdl } from '../../lib/dbddl.js'
+import { buildRelations } from '../../lib/relation.js'
+import { analyzeIndexes } from '../../lib/dbindex.js'
 
 let pass = 0
 let fail = 0
@@ -160,7 +160,7 @@ console.log('\n【3】冗余与低区分度索引')
 console.log('\n【4】真实样例')
 
 {
-  const { tables } = parseDdl(readFileSync('samples/sql/full-schema.sql', 'utf8'))
+  const { tables } = parseDdl(readFileSync('dev/samples/sql/full-schema.sql', 'utf8'))
   const rel = buildRelations(tables, { inferByName: true })
   const a = analyzeIndexes(tables, rel.edges, { dialect: 'mysql' })
   check('full-schema：只报 payments.order_id', a.findings.length === 1
@@ -171,7 +171,7 @@ console.log('\n【4】真实样例')
 }
 
 {
-  const { tables } = parseDdl(readFileSync('samples/sql/mysql-shop.sql', 'utf8'))
+  const { tables } = parseDdl(readFileSync('dev/samples/sql/mysql-shop.sql', 'utf8'))
   const rel = buildRelations(tables, { inferByName: true })
   const a = analyzeIndexes(tables, rel.edges, { dialect: 'mysql' })
   check('mysql-shop：orders.user_id 有索引不误报',
@@ -182,7 +182,7 @@ console.log('\n【4】真实样例')
 
 {
   // 无外键库：推断出来的关联同样参与索引检查
-  const { tables } = parseDdl(readFileSync('samples/sql/no-fk-shop.sql', 'utf8'))
+  const { tables } = parseDdl(readFileSync('dev/samples/sql/no-fk-shop.sql', 'utf8'))
   const rel = buildRelations(tables, { inferByName: true })
   const a = analyzeIndexes(tables, rel.edges, { dialect: 'mysql' })
   check('无外键库也能报出缺索引的关联列', a.findings.some((f) => f.table === 'order_items'))

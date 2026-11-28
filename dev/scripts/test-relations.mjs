@@ -4,16 +4,16 @@
 // 关系一断，AI 拿到的是"表清单"而不是"地图"，会开始编造关联。
 //
 // 用法：node scripts/test-relations.mjs
-process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-reltest'
+process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-reltest'
 
 import { readFileSync } from 'node:fs'
 import { rmSync } from 'node:fs'
 
-import { libraryDir, upsertLibrary } from '../lib/config.js'
-import { importDdl } from '../lib/dbimport.js'
-import { parseDdl } from '../lib/dbddl.js'
-import { buildRelations, RelationIndex } from '../lib/relation.js'
-import { query } from '../lib/tree.js'
+import { libraryDir, upsertLibrary } from '../../lib/config.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { parseDdl } from '../../lib/dbddl.js'
+import { buildRelations, RelationIndex } from '../../lib/relation.js'
+import { query } from '../../lib/tree.js'
 
 rmSync(process.env.TRKB_HOME, { recursive: true, force: true })
 
@@ -33,7 +33,7 @@ function check(name, ok, detail = '') {
 console.log('\n【1】关联推断（纯函数）')
 
 {
-  const { tables } = parseDdl(readFileSync('samples/sql/no-fk-shop.sql', 'utf8'))
+  const { tables } = parseDdl(readFileSync('dev/samples/sql/no-fk-shop.sql', 'utf8'))
   const rel = buildRelations(tables, { inferByName: true })
   const has = (from, col, to) => rel.edges.some(
     (e) => e.from === from && e.columns.includes(col) && e.to === to,
@@ -51,7 +51,7 @@ console.log('\n【1】关联推断（纯函数）')
 
 {
   // 有真实外键的库，不应该再重复推断出同名边
-  const { tables } = parseDdl(readFileSync('samples/sql/full-schema.sql', 'utf8'))
+  const { tables } = parseDdl(readFileSync('dev/samples/sql/full-schema.sql', 'utf8'))
   const rel = buildRelations(tables, { inferByName: true })
   const keys = rel.edges.map((e) => `${e.from}.${e.columns.join(',')}->${e.to}`)
   check('外键边不重复', new Set(keys).size === keys.length, keys.join(' | '))
@@ -100,7 +100,7 @@ async function build(file, id, title) {
   return r
 }
 
-const nofk = await build('samples/sql/no-fk-shop.sql', 'rel-nofk', '无外键库')
+const nofk = await build('dev/samples/sql/no-fk-shop.sql', 'rel-nofk', '无外键库')
 check('无外键库也建出了关联边', nofk.relations.total > 0, String(nofk.relations.total))
 check('推断出的边数 = 8', nofk.relations.inferred === 8, String(nofk.relations.inferred))
 
@@ -119,7 +119,7 @@ check('推断出的边数 = 8', nofk.relations.inferred === 8, String(nofk.relat
   check('商品问法命中 products', paths.includes('products.sql'), paths.join(','))
 }
 
-const shop = await build('samples/sql/full-schema.sql', 'rel-shop', '全量')
+const shop = await build('dev/samples/sql/full-schema.sql', 'rel-shop', '全量')
 check('有外键库的边全部来自 fk', shop.relations.foreign_keys === shop.relations.total,
   `${shop.relations.foreign_keys}/${shop.relations.total}`)
 

@@ -2,9 +2,9 @@
 //
 // 这三个库故意做得很小：只用来验证面板能否列出库、展开文档树、
 // 点击文件打开资源管理器，不承载检索质量评估。
-import { init, status } from '../lib/tree.js'
+import { init, status } from '../../lib/tree.js'
 
-const BASE = 'F:/AI/DSH/TreeRouteKB/demo-libraries'
+const BASE = 'F:/AI/DSH/TreeRouteKB/dev/demo-libraries'
 
 const libraries = [
   { dir: '资料库A', label: '资料库A（算法/数据库/网络）' },

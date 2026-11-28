@@ -1,12 +1,12 @@
 // 验证多 schema 的分层与路由。
 import { readFileSync } from 'node:fs'
 
-import { importDdl } from '../lib/dbimport.js'
-import { routeQuery } from '../lib/route.js'
-import { openStore } from '../lib/store.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { routeQuery } from '../../lib/route.js'
+import { openStore } from '../../lib/store.js'
 
-const sql = readFileSync('samples/sql/multi-schema.sql', 'utf8')
-const dataDir = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-multi'
+const sql = readFileSync('dev/samples/sql/multi-schema.sql', 'utf8')
+const dataDir = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-multi'
 
 const r = await importDdl({ sqlText: sql, dataDir, title: '多库系统' })
 console.log(`表 ${r.tables} / 视图 ${r.views} / 域 ${r.domains} / 片段 ${r.chunks}`)

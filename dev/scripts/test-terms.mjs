@@ -6,15 +6,15 @@
 // 结果是「路由选对了分区，进到叶子里一条都搜不到，返回空结果」。
 //
 // 用法：node scripts/test-terms.mjs
-process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-termtest'
+process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-termtest'
 
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { libraryDir } from '../lib/config.js'
-import { importDdl } from '../lib/dbimport.js'
-import { openStore } from '../lib/store.js'
-import { zhAliasesOf, zhAliasesOfTable } from '../lib/terms.js'
+import { libraryDir } from '../../lib/config.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { openStore } from '../../lib/store.js'
+import { zhAliasesOf, zhAliasesOfTable } from '../../lib/terms.js'
 
 rmSync(process.env.TRKB_HOME, { recursive: true, force: true })
 

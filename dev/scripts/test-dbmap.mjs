@@ -2,16 +2,16 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { importDdl } from '../lib/dbimport.js'
-import { renderQueryResult } from '../lib/render.js'
-import { routeQuery } from '../lib/route.js'
-import { openStore } from '../lib/store.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { renderQueryResult } from '../../lib/render.js'
+import { routeQuery } from '../../lib/route.js'
+import { openStore } from '../../lib/store.js'
 
-const DATA_DIR = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-dbtest'
+const DATA_DIR = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-dbtest'
 
 for (const [file, title] of [
-  ['samples/sql/mysql-shop.sql', '电商系统'],
-  ['samples/sql/postgres-cms.sql', '内容管理系统'],
+  ['dev/samples/sql/mysql-shop.sql', '电商系统'],
+  ['dev/samples/sql/postgres-cms.sql', '内容管理系统'],
 ]) {
   console.log('='.repeat(70))
   console.log(`导入：${title}`)

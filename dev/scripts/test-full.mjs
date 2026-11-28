@@ -1,10 +1,10 @@
 // 验证视图、存储过程、表规模能否被完整索引与路由。
 import { readFileSync } from 'node:fs'
 
-import { importDdl } from '../lib/dbimport.js'
-import { renderQueryResult } from '../lib/render.js'
-import { routeQuery } from '../lib/route.js'
-import { openStore } from '../lib/store.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { renderQueryResult } from '../../lib/render.js'
+import { routeQuery } from '../../lib/route.js'
+import { openStore } from '../../lib/store.js'
 
 const rowEstimates = new Map([
   ['customers', 42000],
@@ -12,8 +12,8 @@ const rowEstimates = new Map([
   ['payments', 1750000],
 ])
 
-const sql = readFileSync('samples/sql/full-schema.sql', 'utf8')
-const dataDir = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-full'
+const sql = readFileSync('dev/samples/sql/full-schema.sql', 'utf8')
+const dataDir = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-full'
 
 const r = await importDdl({ sqlText: sql, dataDir, title: '客户订单系统', rowEstimates })
 console.log(`表 ${r.tables} / 视图 ${r.views} / 存储过程 ${r.routines} / 域 ${r.domains} / 片段 ${r.chunks}`)

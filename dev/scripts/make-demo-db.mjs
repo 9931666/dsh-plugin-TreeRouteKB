@@ -4,14 +4,14 @@
 // 步骤 2：单独刷新状态文件
 import { readFileSync } from 'node:fs'
 
-import { libraryDir, upsertLibrary } from '../lib/config.js'
-import { importDdl } from '../lib/dbimport.js'
-import { writeState } from '../lib/state.js'
+import { libraryDir, upsertLibrary } from '../../lib/config.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { writeState } from '../../lib/state.js'
 
 const step = process.argv[2] ?? 'all'
 
 if (step === 'all' || step === 'import') {
-  const sql = readFileSync('samples/sql/multi-schema.sql', 'utf8')
+  const sql = readFileSync('dev/samples/sql/multi-schema.sql', 'utf8')
   const title = '演示数据库'
   const libId = `db-${Buffer.from(title).toString('hex').slice(0, 8)}`
 

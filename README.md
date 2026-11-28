@@ -4,6 +4,8 @@
 
 [English](README.en.md) | **简体中文**
 
+![树途资料库面板](docs/preview.png)
+
 ---
 
 ## 这是什么
@@ -132,6 +134,8 @@ trkb_db_analyze({ library_id: "电商系统" })
 - 数据库地图的树可展开：schema → 业务域 → 表
 - 文件库的树可展开，**单击预览内容，双击在资源管理器定位**
 - 文件名筛选、全部展开/收起
+
+![文档树展开与内容预览](docs/screenshot-tree.png)
 
 ## 已知限制
 

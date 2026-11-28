@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { describeTable, parseDdl } from '../lib/dbddl.js'
-import { buildRelations } from '../lib/relation.js'
-import { analyzeIndexes } from '../lib/dbindex.js'
+import { describeTable, parseDdl } from '../../lib/dbddl.js'
+import { buildRelations } from '../../lib/relation.js'
+import { analyzeIndexes } from '../../lib/dbindex.js'
 
 let pass = 0
 let fail = 0

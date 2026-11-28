@@ -10,7 +10,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { detectClients, sampleTableRows, SAMPLE_ROWS_MAX } from '../lib/dbconnect.js'
+import { detectClients, sampleTableRows, SAMPLE_ROWS_MAX } from '../../lib/dbconnect.js'
 
 let pass = 0
 let fail = 0

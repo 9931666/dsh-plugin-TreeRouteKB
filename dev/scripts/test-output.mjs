@@ -6,15 +6,15 @@
 //   只测正常路径永远发现不了这种问题——必须把所有分支都走一遍。
 //
 // 用法：node scripts/test-output.mjs
-process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-outtest'
+process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-outtest'
 
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { libraryDir, upsertLibrary } from '../lib/config.js'
-import { importDdl } from '../lib/dbimport.js'
-import { query } from '../lib/tree.js'
-import { renderQueryResult } from '../lib/render.js'
+import { libraryDir, upsertLibrary } from '../../lib/config.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { query } from '../../lib/tree.js'
+import { renderQueryResult } from '../../lib/render.js'
 
 rmSync(process.env.TRKB_HOME, { recursive: true, force: true })
 

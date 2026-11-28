@@ -8,14 +8,14 @@
 // 解析器当时把它当普通块注释整段删掉了。
 //
 // 用法：node scripts/test-views.mjs
-import { parseDdl, parseCreateViewFromDefinition, describeView } from '../lib/dbddl.js'
-import { buildRelations } from '../lib/relation.js'
-import { importDdl } from '../lib/dbimport.js'
-import { zhAliasesOf } from '../lib/terms.js'
-import { libraryDir } from '../lib/config.js'
+import { parseDdl, parseCreateViewFromDefinition, describeView } from '../../lib/dbddl.js'
+import { buildRelations } from '../../lib/relation.js'
+import { importDdl } from '../../lib/dbimport.js'
+import { zhAliasesOf } from '../../lib/terms.js'
+import { libraryDir } from '../../lib/config.js'
 import { rmSync } from 'node:fs'
 
-process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/samples/sql/.trkb-viewtest'
+process.env.TRKB_HOME = 'F:/AI/DSH/TreeRouteKB/dev/samples/sql/.trkb-viewtest'
 rmSync(process.env.TRKB_HOME, { recursive: true, force: true })
 
 let pass = 0

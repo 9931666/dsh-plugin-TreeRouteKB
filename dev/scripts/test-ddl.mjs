@@ -1,9 +1,9 @@
 // 验证 DDL 解析器对 MySQL / PostgreSQL 两种方言的解析能力。
 import { readFileSync } from 'node:fs'
 
-import { describeTable, inferDomain, parseDdl } from '../lib/dbddl.js'
+import { describeTable, inferDomain, parseDdl } from '../../lib/dbddl.js'
 
-for (const file of ['samples/sql/mysql-shop.sql', 'samples/sql/postgres-cms.sql']) {
+for (const file of ['dev/samples/sql/mysql-shop.sql', 'dev/samples/sql/postgres-cms.sql']) {
   console.log('='.repeat(70))
   console.log(`文件：${file}`)
   console.log('='.repeat(70))
