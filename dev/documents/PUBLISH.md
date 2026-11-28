@@ -72,7 +72,7 @@ npm view @y9931666/dsh-plugin-treeroute-kb version
 - [ ] `dist-tags` 里的 `latest` **就是**刚发的版本
 - [ ] 如果不是（因为走了 `--tag next`），补一条：
       ```bash
-      npm dist-tag add @y9931666/dsh-plugin-treeroute-kb@0.2.0 latest
+      npm dist-tag add @y9931666/dsh-plugin-treeroute-kb@0.2.1 latest
       ```
 
 **插件市场是按 `dist-tags.latest` 采集版本的。** 这一步漏了，市场页面就会一直显示旧版本，
@@ -82,7 +82,7 @@ npm view @y9931666/dsh-plugin-treeroute-kb version
 
 ```bash
 # 在一个新的 profile 里装，避免本地旧代码影响判断
-dsh plugin --profile <新profile> add @y9931666/dsh-plugin-treeroute-kb@0.2.0
+dsh plugin --profile <新profile> add @y9931666/dsh-plugin-treeroute-kb@0.2.1
 ```
 
 装完**重启 DSH、刷新页面**，然后：

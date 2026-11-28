@@ -2,7 +2,7 @@
   "name": "@y9931666/dsh-plugin-treeroute-kb",
   "displayName": "TreeRouteKB 树途资料库",
   "description": "Database maps for DeepSeek Harness: turn a SQL schema into a navigable tree so AI knows which table to query and how to join — bidirectional relations, implicit FK inference, index/slow-query hints, MySQL/PostgreSQL/SQLite.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",
