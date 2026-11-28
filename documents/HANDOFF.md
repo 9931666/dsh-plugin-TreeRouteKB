@@ -358,9 +358,10 @@ node scripts/test-output.mjs          # 输出契约（字段一致性 / -0 / �
 3. **保持零运行时依赖**——这是这个项目的卖点之一
 4. **改完代码要重新加载插件**：
    ```
-   plugin_manager set_bundle @local/tree-route-kb enabled=false
-   plugin_manager set_bundle @local/tree-route-kb enabled=true
+   plugin_manager set_bundle @y9931666/dsh-plugin-treeroute-kb enabled=false
+   plugin_manager set_bundle @y9931666/dsh-plugin-treeroute-kb enabled=true
    ```
+   （本地开发时如果是以 `@local/...` 别名挂载的，用别名即可）
    然后**一定要用真实工具调用验证一次**，不要只看测试绿灯
 5. **用户积分要过期**，如果还有额度就多做功能，不必拘谨
 6. **改动要跑对应测试脚本**，不要凭感觉说"应该没问题"

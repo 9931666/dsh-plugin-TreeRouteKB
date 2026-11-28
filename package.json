@@ -1,16 +1,17 @@
 {
-  "name": "@local/tree-route-kb",
-  "displayName": "TreeRouteKB 树途知识库",
-  "description": "路由优先的本地知识导航：为资料库生成分层导航图，AI 逐层解引用按需读取，把检索的 token 消耗压到最低。",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@y9931666/dsh-plugin-treeroute-kb",
+  "displayName": "TreeRouteKB 树途资料库",
+  "description": "Database maps for DeepSeek Harness: turn a SQL schema into a navigable tree so AI knows which table to query and how to join — bidirectional relations, implicit FK inference, index/slow-query hints, MySQL/PostgreSQL/SQLite.",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
+  "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
@@ -19,10 +20,39 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "database",
+    "schema",
+    "erd",
+    "sql",
+    "mysql",
+    "postgresql",
+    "sqlite",
+    "ai-agent",
+    "knowledge-base"
+  ],
+  "author": {
+    "name": "y9931666",
+    "url": "https://github.com/9931666"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/9931666/dsh-plugin-treeroute-kb.git"
+  },
+  "homepage": "https://github.com/9931666/dsh-plugin-treeroute-kb#readme",
+  "bugs": {
+    "url": "https://github.com/9931666/dsh-plugin-treeroute-kb/issues"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-tools": ">=0.1.1-rc.1 <0.3.0"

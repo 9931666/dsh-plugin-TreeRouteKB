@@ -18,7 +18,7 @@ import { analyzeDatabaseMap, init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
 
-export const name = 'tree-route-kb'
+export const name = 'treeroute-kb'
 
 /** 工具注册需要 tools 服务；webServer 用于给面板提供数据。 */
 export const inject = ['tools', 'webServer']

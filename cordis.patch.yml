@@ -1,12 +1,14 @@
-# TreeRouteKB 树途知识库
+# TreeRouteKB 树途资料库
 #
-# 一个 Host 插件行：在 Host 侧注册 trkb_init / trkb_query / trkb_status 三个工具，
-# 并把资料库的索引、manifest、SQLite 全都写到 ~/.trkb/libraries/<library_id>/ 下，
+# 一个 Host 插件行：在 Host 侧注册 7 个工具
+#   trkb_db_import / trkb_query / trkb_db_analyze / trkb_db_sample / trkb_db_check
+#   trkb_init / trkb_status
+# 索引、manifest、SQLite 全部写到 ~/.trkb/libraries/<library_id>/ 下，
 # 原始资料目录保持零写入。
 #
 # 面板由本包的 client 半（./client）注册到 sidebar.panellist 与 main，
 # 因此这里只需要一条 Host 行。
 - insert:
     - id: tree-route-kb
-      name: '@local/tree-route-kb'
+      name: '@y9931666/dsh-plugin-treeroute-kb'
       config: {}

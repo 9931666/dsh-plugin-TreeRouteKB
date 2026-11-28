@@ -93,24 +93,32 @@ Markdown、纯文本、Word（`.docx`）、源代码、Skill 包。
 
 ## 快速开始
 
+### 安装
+
 ```bash
-# 1. 在 DSH 插件管理器里作为本地 bundle 安装
+dsh plugin --profile <你的profile> add @y9931666/dsh-plugin-treeroute-kb
+```
 
-# 2. 建数据库地图（三选一）
+装完**重启 DSH、刷新页面**，左侧栏会出现「树途资料库」入口。
 
-# 2a. 直连 MySQL / PostgreSQL
-trkb_db_import({ dialect: "mysql", host: "127.0.0.1", user: "root", database: "shop", title: "电商系统" })
+### 用起来
 
-# 2b. 贴入 DDL
-trkb_db_import({ sql_text: "CREATE TABLE users (...)", title: "电商系统" })
+```bash
+# 建数据库地图（三选一）
 
-# 2c. SQLite：直接给文件路径，零安装
+# 1. SQLite：直接给文件路径，零安装
 trkb_db_import({ file_path: "D:/data/shop.db", title: "小店" })
 
-# 3. 提问
+# 2. 直连 MySQL / PostgreSQL
+trkb_db_import({ dialect: "mysql", host: "127.0.0.1", user: "root", database: "shop", title: "电商系统" })
+
+# 3. 贴入 DDL
+trkb_db_import({ sql_text: "CREATE TABLE users (...)", title: "电商系统" })
+
+# 提问
 trkb_query({ question: "订单和订单明细是怎么关联的" })
 
-# 4. 看哪里可能有慢查询
+# 看哪里可能有慢查询
 trkb_db_analyze({ library_id: "电商系统" })
 ```
 

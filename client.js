@@ -10,7 +10,7 @@
  *   GET /trkb/file?path=...&limit=..  读取文件内容用于预览
  */
 window.__ModuleLoader__.load({
-  id: '@local/tree-route-kb',
+  id: '@y9931666/dsh-plugin-treeroute-kb',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -21,8 +21,25 @@ window.__ModuleLoader__.load({
     const REVEAL_URL = '/trkb/reveal'
 
     const styles = {
-      wrap: { padding: '26px 30px', maxWidth: 1400, margin: 0, fontFamily: 'inherit', fontSize: 14 },
-      header: { marginBottom: 18 },
+      // 根容器撑满可用高度、自己内部滚动。
+      //
+      // 踩过的坑：原来没有高度约束，面板内容一长就整页滚，
+      // 而左栏库列表和右栏树各自还有 maxHeight —— 于是出现两层滚动条，
+      // 外层滚到底也看不到被内层夹住的部分，用户觉得"到不了底下"。
+      // 现在改成：外层固定视口高度、只在内容区滚动，左右两栏各自独立滚动。
+      wrap: {
+        padding: '22px 30px 18px', maxWidth: 1400, margin: 0, fontFamily: 'inherit', fontSize: 14,
+        height: '100%', display: 'flex', flexDirection: 'column',
+        boxSizing: 'border-box', minHeight: 0, overflow: 'hidden',
+      },
+      header: { marginBottom: 14, flexShrink: 0 },
+      // 左右两栏的容器：占据剩余高度，两栏各自滚动
+      body: {
+        display: 'flex', gap: 18, alignItems: 'stretch', flexWrap: 'nowrap',
+        flex: '1 1 auto', minHeight: 0, overflow: 'hidden',
+      },
+      // 底部操作与说明固定在最下方，不随内容滚走
+      footer: { flexShrink: 0, paddingTop: 10 },
       h1: { fontSize: 21, fontWeight: 600, margin: '0 0 5px' },
       sub: { fontSize: 13, opacity: 0.62 },
       statsBar: { display: 'flex', gap: 22, marginTop: 12, flexWrap: 'wrap' },
@@ -31,8 +48,16 @@ window.__ModuleLoader__.load({
       statLabel: { fontSize: 11.5, opacity: 0.55 },
 
       columns: { display: 'flex', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' },
-      colLeft: { flex: '1 1 340px', minWidth: 300, maxWidth: 420 },
-      colRight: { flex: '2.4 1 520px', minWidth: 340 },
+      // 左栏：库列表自己滚动（库多的时候不至于把按钮挤出去）
+      colLeft: {
+        flex: '1 1 320px', minWidth: 300, maxWidth: 420,
+        height: '100%', overflowY: 'auto', overflowX: 'hidden', paddingRight: 4,
+      },
+      // 右栏：树 + 预览组成的纵向流，整体滚动
+      colRight: {
+        flex: '2.4 1 480px', minWidth: 340,
+        height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0,
+      },
 
       card: {
         border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.26))',
@@ -78,8 +103,11 @@ window.__ModuleLoader__.load({
         background: 'var(--dsh-color-accent, #4a7dff)', color: '#fff', fontFamily: 'inherit',
       },
 
+      // 树区：弹性占满右栏剩余高度，自己滚动。
+      // 不再写死 430px —— 窗口小的时候固定高度会把预览框挤出视口，
+      // 窗口大的时候又浪费一半空间。
       tree: {
-        maxHeight: 430, overflow: 'auto',
+        flex: '1 1 auto', minHeight: 120, overflow: 'auto',
         border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.2))',
         borderRadius: 8, padding: '5px 3px',
       },
@@ -92,13 +120,16 @@ window.__ModuleLoader__.load({
       icon: { fontSize: 12, opacity: 0.72, flexShrink: 0, width: 15 },
       sizeHint: { fontSize: 10.5, opacity: 0.4, marginLeft: 'auto', paddingLeft: 10 },
 
+      // 预览框：固定在树下面，最多占右栏一半高度，自己滚动。
+      // 用 maxHeight 而不是写死 300px：小窗口下不会把树挤没，大窗口下够读。
       preview: {
         marginTop: 12, border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.24))',
-        borderRadius: 9, overflow: 'hidden',
+        borderRadius: 9, overflow: 'hidden', flexShrink: 0,
+        display: 'flex', flexDirection: 'column', maxHeight: '48%', minHeight: 0,
       },
       previewHead: {
         display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
-        padding: '9px 13px', flexWrap: 'wrap',
+        padding: '9px 13px', flexWrap: 'wrap', flexShrink: 0,
         background: 'var(--dsh-color-surface-subtle, rgba(127,127,127,.06))',
         borderBottom: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.18))',
       },
@@ -106,7 +137,8 @@ window.__ModuleLoader__.load({
       previewBody: {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: 12, lineHeight: 1.75, padding: '12px 14px',
-        maxHeight: 300, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+        flex: '1 1 auto', minHeight: 0, overflow: 'auto',
+        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
       },
 
       empty: { textAlign: 'center', padding: '34px 16px', opacity: 0.55, fontSize: 13, lineHeight: 1.9 },
@@ -414,7 +446,7 @@ window.__ModuleLoader__.load({
           )
           : null,
 
-        libraries.length > 0 ? h('div', { style: styles.columns },
+        libraries.length > 0 ? h('div', { style: styles.body },
           // ---- 左栏：资料库列表 ----
           h('div', { style: styles.colLeft },
             libraries.map((lib) => {
@@ -427,6 +459,8 @@ window.__ModuleLoader__.load({
                 key: lib.library_id,
                 style: {
                   ...styles.card,
+                  // 左栏是滚动容器，卡片不能被压缩：库一多会被挤成一条线
+                  flexShrink: 0,
                   cursor: 'pointer',
                   ...(lib.library_id === selectedId ? styles.cardActive : {}),
                 },
@@ -465,7 +499,13 @@ window.__ModuleLoader__.load({
 
           // ---- 右栏：文档树 + 预览 ----
           h('div', { style: styles.colRight },
-            current ? h('div', { style: { ...styles.card, marginBottom: 0 } },
+            current ? h('div', {
+              style: {
+                ...styles.card, marginBottom: 0,
+                // 这张卡片是右栏唯一的子元素，要撑满并让内部弹性分配高度
+                flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0,
+              },
+            },
               h('div', { style: styles.toolbar },
                 h('input', {
                   style: styles.input,
@@ -539,21 +579,23 @@ window.__ModuleLoader__.load({
                     ),
               ) : null,
 
-              notice ? h('div', { style: styles.hint }, notice) : null,
+              // 提示语固定在树下面，不参与滚动
+              notice ? h('div', { style: { ...styles.hint, flexShrink: 0 } }, notice) : null,
             ) : h('div', { style: styles.empty }, '选择左侧的资料库查看文件'),
           ),
         ) : null,
 
-        // ---- 底部操作 ----
-        libraries.length > 0 ? h('div', { style: { display: 'flex', gap: 8, marginTop: 18, flexWrap: 'wrap' } },
-          h('button', { style: styles.btn, onClick: () => ask('帮我建一个资料库，资料目录是：') }, '新建资料库'),
-          h('button', { style: styles.btn, onClick: () => ask('用 trkb_init 重新整理这个资料库的索引') }, '重新整理索引'),
-          h('button', { style: styles.btn, onClick: loadList }, '刷新状态'),
+        // ---- 底部操作（固定，不随内容滚走）----
+        libraries.length > 0 ? h('div', { style: styles.footer },
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            h('button', { style: styles.btn, onClick: () => ask('帮我建一个资料库，资料目录是：') }, '新建资料库'),
+            h('button', { style: styles.btn, onClick: () => ask('用 trkb_init 重新整理这个资料库的索引') }, '重新整理索引'),
+            h('button', { style: styles.btn, onClick: loadList }, '刷新状态'),
+          ),
+          h('div', { style: styles.hint },
+            '索引全部在 ', h('span', { style: styles.mono }, '~/.trkb/'),
+            ' 下，原始资料一个字节都不会被写入。'),
         ) : null,
-
-        h('div', { style: styles.hint },
-          '索引全部在 ', h('span', { style: styles.mono }, '~/.trkb/'),
-          ' 下，原始资料一个字节都不会被写入。'),
       )
     }
 
