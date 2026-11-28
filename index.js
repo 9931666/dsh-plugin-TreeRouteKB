@@ -7,7 +7,7 @@
  *   GET /trkb/reveal?path=...  在系统资源管理器中定位文件
  * 所有索引写入都在 ~/.trkb/ 下，原始资料目录保持只读。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 
 import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
@@ -157,7 +157,183 @@ export function apply(ctx) {
       })
       if (typeof disposeFile === 'function') ctx.effect(() => disposeFile)
 
-      note('http routes registered: /trkb/state.json, /trkb/reveal, /trkb/file')
+      // ---- 写操作：建库 / 重建 ------------------------------------------
+      //
+      // 为什么走 HTTP 而不是"把话发到对话里"：
+      //   Client 半没有可写输入框的通道（查过 layout / sessions / 事件，都没有），
+      //   之前那版 dispatch 一个自造的 'dsh:composer-draft' 事件，
+      //   宿主根本不监听，于是按钮点了完全没反应。
+      //   建库本来就是插件的职责，直接在插件内闭环，不消耗对话 token。
+      //
+      // 为什么用 handler 而不是 resource：
+      //   webServer 的 resource 路由**只接受 GET/HEAD**，其它方法在匹配之前
+      //   就被回 405（Allow: GET, HEAD）。写操作必须是 POST，
+      //   所以只能用 WebRoute 的 handler 形式，自己读写 Node 的 req/res。
+      //
+      // 安全约束：
+      //   1. 只做「建索引」，从不修改原始资料目录
+      //   2. 路径必须真实存在；只接收既有目录，不接收任意字符串
+      //   3. 只接受 POST，避免被普通链接或预取触发
+      //   4. 附加来源校验：拒绝带 Origin 且不是本机页面的请求（防跨站提交）
+      const readJsonBody = async (req) => {
+        const chunks = []
+        let size = 0
+        for await (const chunk of req) {
+          size += chunk.length
+          // 请求体上限 64KB：这里只需要一个路径字符串
+          if (size > 64 * 1024) throw new Error('请求体过大')
+          chunks.push(chunk)
+        }
+        const text = Buffer.concat(chunks).toString('utf8').trim()
+        if (!text) return {}
+        return JSON.parse(text)
+      }
+
+      const sendJson = (res, status, payload, extraHeaders = {}) => {
+        res.writeHead(status, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          ...extraHeaders,
+        })
+        res.end(JSON.stringify(payload))
+      }
+
+      /** 只允许同源调用：有 Origin 时必须是本机同端口。 */
+      const isTrustedOrigin = (req) => {
+        const origin = req.headers.origin
+        if (!origin) return true // 同源 fetch 在部分浏览器下不带 Origin
+        try {
+          const originUrl = new URL(origin)
+          const host = req.headers.host ?? ''
+          return originUrl.host === host
+        } catch {
+          return false
+        }
+      }
+
+      const disposeBuild = webServer.register({
+        kind: 'exact',
+        path: '/trkb/build',
+        handler: async (req, res) => {
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, error: '只接受 POST' }, { allow: 'POST' })
+            return
+          }
+          if (!isTrustedOrigin(req)) {
+            sendJson(res, 403, { ok: false, error: '来源不被信任' })
+            return
+          }
+
+          let body
+          try {
+            body = await readJsonBody(req)
+          } catch {
+            sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' })
+            return
+          }
+
+          const target = String(body?.path ?? '').trim()
+          if (!target) {
+            sendJson(res, 400, { ok: false, error: '缺少 path' })
+            return
+          }
+          if (!existsSync(target)) {
+            sendJson(res, 400, { ok: false, error: `目录不存在：${target}` })
+            return
+          }
+          if (!statSync(target).isDirectory()) {
+            sendJson(res, 400, { ok: false, error: `不是目录：${target}` })
+            return
+          }
+
+          try {
+            const result = await init({
+              libraryPath: target,
+              depth: body?.depth ?? 'standard',
+              allowSlice: body?.allow_slice ?? true,
+              log: () => {},
+            })
+            sendJson(res, 200, {
+              ok: true,
+              library_id: result.library_id,
+              files: result.files_indexed,
+              partitions: result.partitions,
+              chunks: result.chunks,
+              elapsed_ms: result.elapsed_ms,
+            })
+          } catch (err) {
+            sendJson(res, 500, { ok: false, error: String(err?.message ?? err) })
+          }
+        },
+      })
+      if (typeof disposeBuild === 'function') ctx.effect(() => disposeBuild)
+
+      const disposeRebuild = webServer.register({
+        kind: 'exact',
+        path: '/trkb/rebuild',
+        handler: async (req, res) => {
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, error: '只接受 POST' }, { allow: 'POST' })
+            return
+          }
+          if (!isTrustedOrigin(req)) {
+            sendJson(res, 403, { ok: false, error: '来源不被信任' })
+            return
+          }
+
+          let body
+          try {
+            body = await readJsonBody(req)
+          } catch {
+            sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' })
+            return
+          }
+
+          const entry = findLibrary(body?.library_id)
+          if (!entry) {
+            sendJson(res, 404, { ok: false, error: '找不到这个库' })
+            return
+          }
+          // 数据库地图没有原始 DDL 文件可重扫，只能重新导入
+          if (entry.kind === 'database') {
+            sendJson(res, 400, {
+              ok: false,
+              error: '数据库地图无法原地重建：它没有可重扫的原始文件，'
+                + '请重新运行 trkb_db_import 导入一次结构。',
+            })
+            return
+          }
+          if (!existsSync(entry.library_path)) {
+            sendJson(res, 400, {
+              ok: false,
+              error: `原始资料目录不存在了：${entry.library_path}`,
+            })
+            return
+          }
+
+          try {
+            const result = await init({
+              libraryPath: entry.library_path,
+              depth: entry.depth ?? 'standard',
+              allowSlice: entry.allow_slice ?? true,
+              log: () => {},
+            })
+            sendJson(res, 200, {
+              ok: true,
+              library_id: result.library_id,
+              files: result.files_indexed,
+              partitions: result.partitions,
+              chunks: result.chunks,
+              elapsed_ms: result.elapsed_ms,
+            })
+          } catch (err) {
+            sendJson(res, 500, { ok: false, error: String(err?.message ?? err) })
+          }
+        },
+      })
+      if (typeof disposeRebuild === 'function') ctx.effect(() => disposeRebuild)
+
+      note('http routes registered: state.json, reveal, file, build, rebuild')
     } catch (err) {
       note(`http route 注册失败：${err?.message ?? err}`)
     }

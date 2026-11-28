@@ -239,10 +239,24 @@ window.__ModuleLoader__.load({
       return set
     }
 
+    /**
+     * 叶子节点的图标与类型标签。
+     *
+     * 数据库地图里，「表」「视图」「存储过程」名字上完全看不出区别。
+     * 不区分的话，用户看到名下挂着 v_customer_orders，
+     * 会以为那也是一张表（或以为只是演示文稿）。这里显式标出来。
+     */
+    const OBJECT_KIND = {
+      table: { icon: '🗃', label: '表', color: 'var(--dsh-color-accent, #4a7dff)' },
+      view: { icon: '👁', label: '视图', color: 'var(--dsh-color-info, #3aa6a0)' },
+      routine: { icon: '⚙', label: '函数', color: 'var(--dsh-color-warning, #c8862a)' },
+    }
+
     function TreeRow({ node, depth, expanded, onToggle, onOpenFile, onPreview, previewPath }) {
       const isDir = node.kind === 'directory'
       const isOpen = expanded.has(node.path)
       const isPreviewing = previewPath === node.path
+      const objKind = OBJECT_KIND[node.objectKind] ?? null
 
       return h(React.Fragment, null,
         h('div', {
@@ -259,11 +273,20 @@ window.__ModuleLoader__.load({
           onMouseLeave: (e) => {
             if (!isPreviewing) e.currentTarget.style.background = 'transparent'
           },
-          title: isDir ? node.path : `${node.path}\n单击预览 · 双击在资源管理器中打开`,
+          title: isDir
+            ? node.path
+            : `${node.path}${objKind ? `　（${objKind.label}）` : ''}\n单击预览 · 双击在资源管理器中打开`,
         },
           h('span', { style: styles.caret }, isDir ? (isOpen ? '▾' : '▸') : ''),
-          h('span', { style: styles.icon }, isDir ? (isOpen ? '📂' : '📁') : '📄'),
+          h('span', { style: styles.icon }, isDir ? (isOpen ? '📂' : '📁') : (objKind?.icon ?? '📄')),
           h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, node.name),
+          objKind ? h('span', {
+            style: {
+              fontSize: 10, padding: '0 5px', borderRadius: 4, marginLeft: 6,
+              color: objKind.color, border: `1px solid ${objKind.color}`,
+              opacity: 0.8, flexShrink: 0, lineHeight: '15px',
+            },
+          }, objKind.label) : null,
           (!isDir && node.size) ? h('span', { style: styles.sizeHint }, formatBytes(node.size)) : null,
         ),
         (isDir && isOpen)
@@ -275,6 +298,12 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * Client 的 ctx。组件拿不到 apply 的参数，用模块级变量传一次。
+     * 只用于可选服务（目录选择器），拿不到时有降级路径。
+     */
+    let clientCtx = null
+
     function Panel() {
       const [state, setState] = useState({ loading: true })
       const [selectedId, setSelectedId] = useState(null)
@@ -282,6 +311,8 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [keyword, setKeyword] = useState('')
       const [preview, setPreview] = useState(null)
+      // 长操作的忙碌标记：'pick' | 'build' | 'rebuild' | ''
+      const [busy, setBusy] = useState('')
       const treeRef = useRef(null)
 
       const loadList = useCallback(async () => {
@@ -406,11 +437,91 @@ window.__ModuleLoader__.load({
         }
       }, [current])
 
-      const ask = useCallback((text) => {
+      /**
+       * 把一个查询指令放进剪贴板，并给出明确反馈。
+       *
+       * 为什么不直接"发到对话里"：Client 半没有可写输入框的通道
+       *（layout / sessions / 事件都查过，没有草稿写入能力）。
+       * 与其 dispatch 一个没人监听的事件假装成功，不如给一个确定能用的结果：
+       * 复制到剪贴板 + 告诉用户粘到哪儿。
+       */
+      const ask = useCallback(async (text) => {
         try {
-          window.dispatchEvent(new CustomEvent('dsh:composer-draft', { detail: { text } }))
-        } catch { /* 事件不支持时忽略 */ }
+          await navigator.clipboard.writeText(text)
+          setNotice(`已复制到剪贴板，粘到对话里即可：${text}`)
+        } catch {
+          setNotice(`请手动在对话里输入：${text}`)
+        }
       }, [])
+
+      // 目录选择器：优先用宿主的原生选择器，拿不到就让用户手输路径。
+      const pickDirectory = useCallback(async () => {
+        try {
+          const ui = clientCtx && typeof clientCtx.get === 'function'
+            ? clientCtx.get('uiWorkspace')
+            : null
+          if (ui && typeof ui.pickDirectory === 'function') {
+            return await ui.pickDirectory()
+          }
+        } catch { /* 拿不到就走手输 */ }
+        return null
+      }, [])
+
+      const post = useCallback(async (url, payload) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        let data = null
+        try { data = await res.json() } catch { /* 非 JSON 响应 */ }
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error ?? `HTTP ${res.status}`)
+        }
+        return data
+      }, [])
+
+      /** 新建资料库：选目录 → 建索引 → 刷新列表。 */
+      const onCreateLibrary = useCallback(async () => {
+        setBusy('pick')
+        setNotice('')
+        try {
+          let dir = await pickDirectory()
+          if (!dir) {
+            // 没有原生选择器时，让用户自己贴路径（不静默失败）
+            dir = window.prompt('输入要建立索引的资料目录（绝对路径）：', '')
+            if (!dir) { setBusy(''); return }
+          }
+          setBusy('build')
+          setNotice(`正在为 ${dir} 建立索引…`)
+          const data = await post('/trkb/build', { path: dir, depth: 'standard' })
+          setNotice(`建库完成：${data.files} 个文件 / ${data.partitions} 个分区`
+            + `（${data.elapsed_ms} ms）`)
+          await loadList()
+        } catch (err) {
+          setNotice(`建库失败：${String(err?.message ?? err)}`)
+        } finally {
+          setBusy('')
+        }
+      }, [pickDirectory, post, loadList])
+
+      /** 重新整理当前库的索引。 */
+      const onRebuild = useCallback(async () => {
+        if (!current) { setNotice('先在左边选一个资料库'); return }
+        setBusy('rebuild')
+        setNotice('')
+        try {
+          setNotice(`正在重建「${current.library_path}」的索引…`)
+          const data = await post('/trkb/rebuild', { library_id: current.library_id })
+          setNotice(`重建完成：${data.files} 个文件 / ${data.partitions} 个分区`
+            + `（${data.elapsed_ms} ms）`)
+          await loadList()
+        } catch (err) {
+          setNotice(`重建失败：${String(err?.message ?? err)}`)
+        } finally {
+          setBusy('')
+        }
+      }, [current, post, loadList])
 
       return h('div', { style: styles.wrap },
         // ---- 顶部标题与全局统计 ----
@@ -586,16 +697,28 @@ window.__ModuleLoader__.load({
         ) : null,
 
         // ---- 底部操作（固定，不随内容滚走）----
-        libraries.length > 0 ? h('div', { style: styles.footer },
+        //
+        // 注意：这块**始终显示**，不能只在"有库"时才渲染。
+        // 之前写成 libraries.length > 0 ? ... : null，结果一个库都没有时
+        // 连"新建资料库"的入口都不见了——用户没有库，也就永远建不了库。
+        h('div', { style: styles.footer },
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            h('button', { style: styles.btn, onClick: () => ask('帮我建一个资料库，资料目录是：') }, '新建资料库'),
-            h('button', { style: styles.btn, onClick: () => ask('用 trkb_init 重新整理这个资料库的索引') }, '重新整理索引'),
+            h('button', {
+              style: busy ? { ...styles.btn, opacity: 0.5, cursor: 'not-allowed' } : styles.btn,
+              disabled: Boolean(busy),
+              onClick: onCreateLibrary,
+            }, busy === 'pick' ? '选择目录…' : busy === 'build' ? '建库中…' : '新建资料库'),
+            h('button', {
+              style: current && !busy ? styles.btn : { ...styles.btn, opacity: 0.5, cursor: 'not-allowed' },
+              disabled: Boolean(busy) || !current,
+              onClick: onRebuild,
+            }, busy === 'rebuild' ? '重建中…' : '重新整理索引'),
             h('button', { style: styles.btn, onClick: loadList }, '刷新状态'),
           ),
           h('div', { style: styles.hint },
             '索引全部在 ', h('span', { style: styles.mono }, '~/.trkb/'),
             ' 下，原始资料一个字节都不会被写入。'),
-        ) : null,
+        ),
       )
     }
 
@@ -603,6 +726,9 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const disposers = []
+
+        // 把 ctx 交给 Panel 用（只为可选服务：目录选择器）
+        clientCtx = ctx
 
         disposers.push(ctx.slots.register({
           name: 'sidebar.panellist',
@@ -617,6 +743,7 @@ window.__ModuleLoader__.load({
         }, Panel))
 
         return () => {
+          clientCtx = null
           for (const d of disposers) {
             try { if (typeof d === 'function') d() } catch { /* 已释放 */ }
           }
