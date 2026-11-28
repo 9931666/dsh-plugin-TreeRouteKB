@@ -26,6 +26,7 @@ node scripts/test-sqlite.mjs
 node scripts/test-sample.mjs
 node scripts/test-terms.mjs
 node scripts/test-output.mjs
+node scripts/test-routes.mjs     # 需要 DSH 正在运行（会真打 HTTP）
 
 # 演示脚本（看输出是否正常，无断言）
 node scripts/test-ddl.mjs
@@ -35,7 +36,7 @@ node scripts/test-full.mjs
 node scripts/test-multi-schema.mjs
 ```
 
-全绿之后再继续。
+全绿之后再继续。当前基线：**7 个脚本 / 143 条断言**。
 
 ## 三、检查打包内容
 
