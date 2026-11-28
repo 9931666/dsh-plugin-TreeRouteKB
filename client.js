@@ -1,64 +1,70 @@
 /**
- * TreeRouteKB 的 Client 半：左侧栏入口 + 主面板。
+ * TreeRouteKB 的 Client 半：左侧栏入口 + 资料库面板。
  *
- * 设计约定（来自用户要求）：
- *   - 左侧栏放一个入口，用户主要在这里查看知识库、发起操作
- *   - 「更换知识库 / 添加知识库 / 重新整理」这类操作，
- *     面板只负责发起，真正执行落到与 AI 的对话里
+ * 面板会显示：
+ *   - 每个资料库的体量、文件数、分区数
+ *   - 可展开的文档树（文件夹那样点开）
+ *   - 点击文件时在系统资源管理器里定位并选中它
  *
- * 数据来源说明：
- *   Client 半读取 Host 数据需要自定义 Remote 端点（依赖编译期装饰器，
- *   手写不现实）。因此面板不查询实时数据，而是把「怎么查、怎么操作」
- *   直接告诉用户——所有这些都通过对话里的工具完成，这也保证了
- *   用户能看见每一步发生了什么。
+ * 数据来自 Host 侧的 Remote 服务：
+ *   host.call('trkb/list')  → 库列表
+ *   host.call('trkb/tree', { libraryId }) → 文档树
  */
 window.__ModuleLoader__.load({
   id: '@local/tree-route-kb',
-  factory(require) {
+  factory(require, host) {
     const React = require('react')
     const h = React.createElement
-    const { useState } = React
+    const { useState, useEffect, useCallback, useMemo } = React
 
     const PANEL_ID = 'trkb'
 
     const styles = {
-      wrap: { padding: '28px 24px', maxWidth: 820, margin: '0 auto', fontFamily: 'inherit', fontSize: 14 },
+      wrap: { padding: '24px', maxWidth: 900, margin: '0 auto', fontFamily: 'inherit', fontSize: 14 },
       h1: { fontSize: 21, fontWeight: 600, margin: '0 0 6px' },
-      sub: { fontSize: 13, opacity: 0.65, margin: '0 0 24px' },
+      sub: { fontSize: 13, opacity: 0.65, margin: '0 0 20px' },
       card: {
         border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.28))',
-        borderRadius: 10, padding: '16px 18px', marginBottom: 14,
+        borderRadius: 10, padding: '14px 16px', marginBottom: 12,
       },
-      cardTitle: { fontSize: 14, fontWeight: 600, margin: '0 0 10px' },
-      actions: { display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
+      cardTitle: { fontSize: 14, fontWeight: 600, margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+      badge: {
+        fontSize: 11, padding: '1px 7px', borderRadius: 999,
+        border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.32))',
+        opacity: 0.85, fontWeight: 400,
+      },
+      row: { display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0', gap: 14 },
+      label: { opacity: 0.6, whiteSpace: 'nowrap' },
+      mono: {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: 11.5, opacity: 0.75, wordBreak: 'break-all', textAlign: 'right',
+      },
+      actions: { display: 'flex', flexWrap: 'wrap', gap: 8, margin: '14px 0 4px' },
       btn: {
-        fontSize: 13, padding: '8px 15px', borderRadius: 8, cursor: 'pointer',
+        fontSize: 13, padding: '7px 14px', borderRadius: 8, cursor: 'pointer',
         border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.28))',
         background: 'transparent', color: 'inherit', fontFamily: 'inherit',
       },
       btnPrimary: {
-        fontSize: 13, padding: '8px 15px', borderRadius: 8, cursor: 'pointer',
+        fontSize: 13, padding: '7px 14px', borderRadius: 8, cursor: 'pointer',
         border: '1px solid var(--dsh-color-accent, #4a7dff)',
         background: 'var(--dsh-color-accent, #4a7dff)', color: '#fff', fontFamily: 'inherit',
       },
-      code: {
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: 12.5,
-        background: 'var(--dsh-color-surface-subtle, rgba(127,127,127,.1))',
-        padding: '2px 6px', borderRadius: 5,
+      tree: {
+        marginTop: 10, maxHeight: 340, overflow: 'auto',
+        border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.22))',
+        borderRadius: 8, padding: '6px 4px',
       },
-      block: {
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: 12, lineHeight: 1.7,
-        background: 'var(--dsh-color-surface-subtle, rgba(127,127,127,.08))',
-        border: '1px solid var(--dsh-color-border-subtle, rgba(127,127,127,.2))',
-        borderRadius: 8, padding: '10px 12px', margin: '8px 0',
-        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+      treeRow: {
+        display: 'flex', alignItems: 'center', gap: 5,
+        fontSize: 12.5, padding: '3px 6px', borderRadius: 5,
+        cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
       },
-      row: { display: 'flex', gap: 10, fontSize: 13, padding: '5px 0', alignItems: 'baseline' },
-      num: { opacity: 0.45, minWidth: 18 },
-      hint: { fontSize: 12, opacity: 0.55, lineHeight: 1.7, marginTop: 8 },
-      copied: { fontSize: 11, color: 'var(--dsh-color-success, #2ea043)', marginLeft: 6 },
+      caret: { width: 12, opacity: 0.55, fontSize: 10, flexShrink: 0, textAlign: 'center' },
+      icon: { fontSize: 12, opacity: 0.7, flexShrink: 0 },
+      empty: { textAlign: 'center', padding: '32px 16px', opacity: 0.6, fontSize: 13 },
+      err: { fontSize: 12.5, color: 'var(--dsh-color-danger, #d9534f)', marginTop: 8 },
+      hint: { fontSize: 12, opacity: 0.55, lineHeight: 1.7, marginTop: 10 },
     }
 
     /** 侧边栏入口图标：一棵带分支的树。 */
@@ -83,141 +89,232 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 把一句请求放进输入框草稿。 */
-    function useAsk() {
-      const [copied, setCopied] = useState(false)
-      return {
-        copied,
-        ask(text) {
-          try {
-            window.dispatchEvent(new CustomEvent('dsh:composer-draft', { detail: { text } }))
-          } catch {
-            /* 事件不支持时退化为复制 */
-          }
-          try {
-            navigator.clipboard.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1600)
-          } catch {
-            /* 剪贴板不可用也无妨 */
-          }
-        },
-        copy(text) {
-          try {
-            navigator.clipboard.writeText(text)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1600)
-          } catch {
-            /* 忽略 */
-          }
-        },
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B'
+      const units = ['B', 'KB', 'MB', 'GB', 'TB']
+      let v = bytes
+      let i = 0
+      while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1 }
+      return `${v.toFixed(v >= 10 || i === 0 ? 0 : 2)} ${units[i]}`
+    }
+
+    /** 按相对路径还原成可展开的树。 */
+    function buildTree(entries) {
+      const byPath = new Map()
+      const roots = []
+      for (const e of entries) {
+        byPath.set(e.path, { ...e, children: [] })
+      }
+      for (const e of entries) {
+        const node = byPath.get(e.path)
+        const segs = e.path.split('/')
+        const parentPath = segs.slice(0, -1).join('/')
+        if (parentPath && byPath.has(parentPath)) {
+          byPath.get(parentPath).children.push(node)
+        } else {
+          roots.push(node)
+        }
+      }
+      return roots
+    }
+
+    /** 打开系统资源管理器并选中该文件。 */
+    async function revealInExplorer(absolutePath) {
+      // 客户端不能直接起进程；交给宿主内的能力。
+      // 这里用 dsh 的 workspace 打开能力作为兜底：
+      // 把绝对路径交给 host.call 由宿主处理。
+      try {
+        await host.call('trkb/reveal', { path: absolutePath })
+        return true
+      } catch {
+        return false
       }
     }
 
+    function TreeRow({ node, depth, expanded, onToggle, onOpenFile }) {
+      const isDir = node.kind === 'directory'
+      const isOpen = expanded.has(node.path)
+      const hasChildren = isDir && node.children && node.children.length > 0
+
+      return h(React.Fragment, null,
+        h('div', {
+          style: { ...styles.treeRow, paddingLeft: 6 + depth * 14 },
+          onClick: () => (isDir ? onToggle(node.path) : onOpenFile(node)),
+          onMouseEnter: (e) => { e.currentTarget.style.background = 'var(--dsh-color-surface-subtle, rgba(127,127,127,.12))' },
+          onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent' },
+          title: isDir ? node.path : `${node.path}（点击在资源管理器中打开）`,
+        },
+          h('span', { style: styles.caret }, isDir ? (isOpen ? '▾' : '▸') : ''),
+          h('span', { style: styles.icon }, isDir ? (isOpen ? '📂' : '📁') : '📄'),
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, node.name),
+        ),
+        (isDir && isOpen)
+          ? (node.children || []).map((child) => h(TreeRow, {
+            key: child.path,
+            node: child,
+            depth: depth + 1,
+            expanded,
+            onToggle,
+            onOpenFile,
+          }))
+          : null,
+      )
+    }
+
     function Panel() {
-      const { ask, copy, copied } = useAsk()
+      const [state, setState] = useState({ loading: true })
+      const [selectedId, setSelectedId] = useState(null)
+      const [treeState, setTreeState] = useState({ loading: false })
+      const [expanded, setExpanded] = useState(() => new Set())
+      const [notice, setNotice] = useState('')
+
+      const available = host && typeof host.call === 'function'
+
+      const loadList = useCallback(async () => {
+        if (!available) {
+          setState({ loading: false, error: 'host 通道不可用（插件未挂载 Remote 服务）' })
+          return
+        }
+        setState((s) => ({ ...s, loading: true }))
+        try {
+          const data = await host.call('trkb/list', {})
+          const libs = Array.isArray(data.libraries) ? data.libraries : []
+          setState({ loading: false, data, libraries: libs })
+          if (libs.length > 0 && !selectedId) setSelectedId(libs[0].library_id)
+        } catch (err) {
+          setState({ loading: false, error: String(err && err.message ? err.message : err) })
+        }
+      }, [available, selectedId])
+
+      useEffect(() => { loadList() }, [loadList])
+
+      const loadTree = useCallback(async (libraryId) => {
+        if (!available || !libraryId) return
+        setTreeState({ loading: true })
+        try {
+          const data = await host.call('trkb/tree', { libraryId })
+          if (!data || data.ok === false) {
+            setTreeState({ loading: false, error: data?.error ?? '读取失败' })
+            return
+          }
+          const roots = buildTree(data.entries ?? [])
+          // 默认展开第一层目录
+          const init = new Set()
+          for (const r of roots) if (r.kind === 'directory') init.add(r.path)
+          setExpanded(init)
+          setTreeState({ loading: false, root: data.root, roots, truncated: data.truncated })
+        } catch (err) {
+          setTreeState({ loading: false, error: String(err && err.message ? err.message : err) })
+        }
+      }, [available])
+
+      useEffect(() => {
+        if (selectedId) loadTree(selectedId)
+      }, [selectedId, loadTree])
+
+      const onToggle = useCallback((path) => {
+        setExpanded((prev) => {
+          const next = new Set(prev)
+          if (next.has(path)) next.delete(path)
+          else next.add(path)
+          return next
+        })
+      }, [])
+
+      const onOpenFile = useCallback(async (node) => {
+        const lib = (state.libraries || []).find((l) => l.library_id === selectedId)
+        if (!lib) return
+        const absolute = `${lib.library_path.replace(/[\\/]+$/, '')}\\${node.path.replace(/\//g, '\\')}`
+        setNotice(`正在打开：${absolute}`)
+        const ok = await revealInExplorer(absolute)
+        setNotice(ok ? `已在资源管理器中打开：${absolute}` : `无法自动打开，路径：${absolute}`)
+      }, [state.libraries, selectedId])
+
+      const ask = useCallback((text) => {
+        try {
+          window.dispatchEvent(new CustomEvent('dsh:composer-draft', { detail: { text } }))
+        } catch { /* 事件不支持时忽略 */ }
+      }, [])
+
+      const libraries = state.libraries ?? []
+      const current = useMemo(
+        () => libraries.find((l) => l.library_id === selectedId),
+        [libraries, selectedId],
+      )
 
       return h('div', { style: styles.wrap },
-        h('div', { style: styles.h1 }, '树途知识库'),
+        h('div', { style: styles.h1 }, '树途资料库'),
         h('div', { style: styles.sub }, 'TreeRouteKB · 路由优先的本地知识导航'),
 
-        h('div', { style: styles.actions },
-          h('button', {
-            style: styles.btnPrimary,
-            onClick: () => ask('用 trkb_status 看看我现在的知识库状态'),
-          }, '查看库状态'),
-          h('button', {
-            style: styles.btn,
-            onClick: () => ask('用 trkb_query 在这个知识库里查一下：'),
-          }, '查询资料'),
-          h('button', {
-            style: styles.btn,
-            onClick: () => ask('帮我建一个知识库，资料目录是：'),
-          }, '新建知识库'),
-          h('button', {
-            style: styles.btn,
-            onClick: () => ask('用 trkb_init 重新整理这个知识库的索引'),
-          }, '重新整理'),
-          copied ? h('span', { style: styles.copied }, '已复制到剪贴板') : null,
-        ),
+        state.loading ? h('div', { style: styles.empty }, '正在读取…') : null,
+        state.error ? h('div', { style: styles.err }, `读取失败：${state.error}`) : null,
 
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, '为什么按钮不直接操作？'),
-          h('div', { style: { fontSize: 13, lineHeight: 1.8, opacity: 0.8 } },
-            '这里的按钮把请求写进对话，由 AI 用工具执行。这样你能看到每一步做了什么：',
-            '扫描了多少文件、跳过了哪些、生成了几个分区、查询走了哪条路径。',
+        (!state.loading && !state.error && libraries.length === 0)
+          ? h('div', { style: styles.empty },
+            h('div', { style: { marginBottom: 8 } }, '还没有已建索引的资料库'),
+            h('div', null, '在对话里说「帮我给 D:\\资料 建一个资料库」即可开始。'),
+          )
+          : null,
+
+        libraries.map((lib) => h('div', {
+          key: lib.library_id,
+          style: {
+            ...styles.card,
+            cursor: 'pointer',
+            ...(lib.library_id === selectedId
+              ? { borderColor: 'var(--dsh-color-accent, #4a7dff)' }
+              : {}),
+          },
+          onClick: () => setSelectedId(lib.library_id),
+        },
+          h('div', { style: styles.cardTitle },
+            h('span', null, lib.library_path.split(/[\\/]/).filter(Boolean).pop() || lib.library_path),
+            h('span', { style: styles.badge }, lib.library_class),
+            h('span', { style: styles.badge }, `${lib.files} 文件`),
+            h('span', { style: styles.badge }, `${lib.partitions} 分区`),
           ),
+          h('div', { style: styles.row },
+            h('span', { style: styles.label }, '资料路径'),
+            h('span', { style: styles.mono }, lib.library_path)),
+          h('div', { style: styles.row },
+            h('span', { style: styles.label }, '体量 / 片段'),
+            h('span', null, `${formatBytes(lib.bytes)} / ${lib.chunks} 段`)),
+        )),
+
+        current ? h('div', { style: styles.card },
+          h('div', { style: styles.cardTitle }, '文档目录'),
+          treeState.loading ? h('div', { style: styles.empty }, '正在读取目录…') : null,
+          treeState.error ? h('div', { style: styles.err }, treeState.error) : null,
+          treeState.roots
+            ? h('div', { style: styles.tree },
+              treeState.roots.map((node) => h(TreeRow, {
+                key: node.path,
+                node,
+                depth: 0,
+                expanded,
+                onToggle,
+                onOpenFile,
+              })),
+            )
+            : null,
+          treeState.truncated
+            ? h('div', { style: styles.hint }, '目录较大，只显示前 2000 项。')
+            : null,
           h('div', { style: styles.hint },
-            '按钮同时会把内容复制到剪贴板，如果输入框没收到，直接粘贴即可。'),
+            '点击文件夹展开/收起；点击文件会在系统资源管理器中定位并选中它。'),
+          notice ? h('div', { style: styles.hint }, notice) : null,
+        ) : null,
+
+        h('div', { style: styles.actions },
+          h('button', { style: styles.btnPrimary, onClick: () => ask('用 trkb_query 在这个资料库里查一下：') }, '查询资料'),
+          h('button', { style: styles.btn, onClick: () => ask('用 trkb_init 重新整理这个资料库的索引') }, '重新整理'),
+          h('button', { style: styles.btn, onClick: () => ask('帮我建一个资料库，资料目录是：') }, '新建资料库'),
+          h('button', { style: styles.btn, onClick: loadList }, '刷新'),
         ),
 
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, '三个工具'),
-          h('div', { style: styles.row },
-            h('span', { style: styles.num }, '1'),
-            h('span', null,
-              h('span', { style: styles.code }, 'trkb_init'),
-              ' 建库 / 重建，参数 library_path、depth、allow_ai_slice'),
-          ),
-          h('div', { style: styles.row },
-            h('span', { style: styles.num }, '2'),
-            h('span', null,
-              h('span', { style: styles.code }, 'trkb_query'),
-              ' 查询，参数 question、library_id、mode、limit'),
-          ),
-          h('div', { style: styles.row },
-            h('span', { style: styles.num }, '3'),
-            h('span', null,
-              h('span', { style: styles.code }, 'trkb_status'),
-              ' 查看所有库的状态'),
-          ),
-        ),
-
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, '录入深度 depth'),
-          h('div', { style: { fontSize: 13, lineHeight: 1.9, opacity: 0.8 } },
-            h('div', null, h('b', null, 'quick'), ' 只按目录分组，不读正文，最快'),
-            h('div', null, h('b', null, 'standard'), '（默认）读正文提取语义标签'),
-            h('div', null, h('b', null, 'deep'), ' 更细的分区与标签，最慢'),
-          ),
-        ),
-
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, 'AI 切片开关 allow_ai_slice'),
-          h('div', { style: { fontSize: 13, lineHeight: 1.9, opacity: 0.8 } },
-            h('div', null, h('b', null, 'true'), '（默认）长文档切成多段索引，命中更精准，但同一份文件可能出现多次'),
-            h('div', null, h('b', null, 'false'), ' 整份文件作为一个整体索引，一份文件只出现一次'),
-          ),
-          h('div', { style: styles.block },
-            'trkb_init({',
-            '\n  library_path: "D:/我的笔记",',
-            '\n  depth: "standard",',
-            '\n  allow_ai_slice: true',
-            '\n})',
-          ),
-        ),
-
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, '三档演示库'),
-          h('div', { style: { fontSize: 13, lineHeight: 1.9, opacity: 0.8 } },
-            '工作区里有 samples/ 目录，small、middle、large 三档各放了几份小资料，',
-            '用来快速看效果。让 AI 执行：',
-          ),
-          h('div', { style: styles.block },
-            'node samples/build-demos.mjs   →  建三档演示库',
-            '\nnode samples/demo-query.mjs    →  跑演示查询',
-          ),
-        ),
-
-        h('div', { style: styles.card },
-          h('div', { style: styles.cardTitle }, '索引放在哪里'),
-          h('div', { style: { fontSize: 13, lineHeight: 1.9, opacity: 0.8 } },
-            '所有索引在 ',
-            h('span', { style: styles.code }, '~/.trkb/'),
-            ' 下，原始资料目录一个字节都不会被写入。',
-            '删除插件不会删除索引，需要清理直接删这个目录。',
-          ),
-        ),
+        h('div', { style: styles.hint },
+          '索引全部在 ', h('span', { style: styles.mono }, '~/.trkb/'),
+          ' 下，原始资料一个字节都不会被写入。'),
       )
     }
 
@@ -230,7 +327,7 @@ window.__ModuleLoader__.load({
           name: 'sidebar.panellist',
           id: PANEL_ID,
           order: 30,
-          label: () => '树途知识库',
+          label: () => '树途资料库',
         }, PanelIcon))
 
         disposers.push(ctx.slots.register({

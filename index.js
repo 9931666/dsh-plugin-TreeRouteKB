@@ -2,21 +2,169 @@
  * TreeRouteKB Host 插件入口。
  *
  * 注册三个工具：trkb_init / trkb_query / trkb_status。
+ * 另提供一个 Remote 服务，让左侧面板能读到库列表与文档树。
  * 所有索引写入都在 ~/.trkb/ 下，原始资料目录保持只读。
  */
 import { existsSync, statSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
 
 import { listLibraries, trkbRoot } from './lib/config.js'
 import { init, query, status } from './lib/tree.js'
 import { defineTool } from './lib/host.js'
+import { buildRemoteService } from './lib/remote.js'
 
 export const name = 'tree-route-kb'
 
 /** 工具注册需要 tools 服务。 */
 export const inject = ['tools']
 
+/**
+ * 构建给面板用的 Remote 服务。
+ *
+ * 客户端调用方式：
+ *   host.call('trkb/list')            → 所有库的概要
+ *   host.call('trkb/tree', { library_id })  → 某个库的文档树
+ *
+ * 这部分在模块顶层完成（需要异步加载 typert），
+ * 以保证下面的 apply 仍是同步导出、inject 能被 Cordis 正确识别。
+ */
+const TrkbRemote = await buildRemoteService({
+  /** 所有已建库的概要。 */
+  list() {
+    const libraries = listLibraries().map((l) => ({
+      library_id: l.library_id,
+      library_path: l.library_path,
+      library_class: l.library_class,
+      depth: l.depth,
+      allow_slice: l.allow_slice,
+      bytes: l.total_bytes ?? 0,
+      files: l.files ?? 0,
+      chunks: l.chunks ?? 0,
+      partitions: l.partitions ?? 0,
+      built_at: l.built_at,
+      data_dir: l.data_dir,
+    }))
+    return {
+      trkb_root: trkbRoot(),
+      library_count: libraries.length,
+      libraries,
+    }
+  },
+
+  /**
+   * 某个库对应的原始资料目录树。
+   * 直接读磁盘（只读），返回扁平条目列表供前端渲染成树。
+   */
+  async tree(request) {
+    const ref = request?.libraryId ?? request?.library_id
+    const library = ref
+      ? listLibraries().find((l) => l.library_id === ref || l.library_path === ref)
+      : listLibraries()[0]
+    if (!library) return { ok: false, error: '没有已建库' }
+
+    const root = library.library_path
+    if (!existsSync(root)) {
+      return { ok: false, error: `资料目录不存在：${root}` }
+    }
+
+    const entries = []
+    const MAX = 2000
+
+    async function walk(dir, depth) {
+      if (entries.length >= MAX || depth > 6) return
+      let names
+      try {
+        names = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      // 目录在前，文件在后，各自按名称排序
+      names.sort((a, b) => {
+        if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
+        return a.name.localeCompare(b.name)
+      })
+      for (const item of names) {
+        if (entries.length >= MAX) break
+        if (item.name === 'node_modules' || item.name === '.git') continue
+        const full = join(dir, item.name)
+        const rel = relative(root, full).split(sep).join('/')
+        entries.push({
+          path: rel,
+          name: item.name,
+          kind: item.isDirectory() ? 'directory' : 'file',
+          depth,
+        })
+        if (item.isDirectory()) await walk(full, depth + 1)
+      }
+    }
+
+    await walk(root, 0)
+    return {
+      ok: true,
+      root,
+      library_id: library.library_id,
+      truncated: entries.length >= MAX,
+      entries,
+    }
+  },
+
+  /**
+   * 在系统资源管理器里定位并选中一个文件。
+   *
+   * 只接受「已注册库目录之内」的路径，避免变成任意文件打开器。
+   * @param {{ path: string }} request 文件绝对路径
+   */
+  async reveal(request) {
+    const target = String(request?.path ?? '')
+    if (!target) return { ok: false, error: '缺少 path' }
+
+    // 只允许打开已建库目录内的文件
+    const normalized = target.replace(/\//g, '\\').toLowerCase()
+    const allowed = listLibraries().some((l) => {
+      const root = String(l.library_path).replace(/\//g, '\\').toLowerCase()
+      return normalized === root || normalized.startsWith(`${root}\\`)
+    })
+    if (!allowed) return { ok: false, error: '不在任何已建资料库目录之内' }
+    if (!existsSync(target)) return { ok: false, error: `文件不存在：${target}` }
+
+    const { spawn } = await import('node:child_process')
+    const platform = process.platform
+    try {
+      if (platform === 'win32') {
+        // explorer /select,<path> 会打开资源管理器并选中该文件
+        spawn('explorer.exe', [`/select,${target}`], { detached: true, stdio: 'ignore' }).unref()
+      } else if (platform === 'darwin') {
+        spawn('open', ['-R', target], { detached: true, stdio: 'ignore' }).unref()
+      } else {
+        const { dirname } = await import('node:path')
+        spawn('xdg-open', [dirname(target)], { detached: true, stdio: 'ignore' }).unref()
+      }
+      return { ok: true, path: target }
+    } catch (err) {
+      return { ok: false, error: String(err?.message ?? err) }
+    }
+  },
+})
+
 export function apply(ctx) {
   const log = (msg) => ctx.logger?.debug?.(`[trkb] ${msg}`)
+
+  // 挂载 Remote 服务，面板才能 host.call('trkb/...')
+  //
+  // ctx.plugin() 返回一个 fiber（PromiseLike）。服务在 fiber 启动过程中
+  // 由 TypertRemoteService 构造函数注册，因此这里必须等它真正 settle，
+  // 否则面板可能在服务出现前就发起调用。
+  let remoteFiber
+  try {
+    remoteFiber = ctx.plugin(TrkbRemote)
+    Promise.resolve(remoteFiber).then(
+      () => log('remote service active'),
+      (err) => log(`remote service 启动失败：${err?.message ?? err}`),
+    )
+  } catch (err) {
+    log(`remote service 挂载失败：${err?.message ?? err}`)
+  }
 
   // ---- trkb_init ----------------------------------------------------------
   ctx.tools.register(defineTool({
