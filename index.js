@@ -9,8 +9,9 @@
  */
 import { existsSync } from 'node:fs'
 
-import { listLibraries, trkbRoot } from './lib/config.js'
+import { dbPathOf, findLibrary, libraryDir, listLibraries, trkbRoot, upsertLibrary } from './lib/config.js'
 import { readState, writeState } from './lib/state.js'
+import { importDdl } from './lib/dbimport.js'
 import { init, query, status } from './lib/tree.js'
 import { renderQueryResult } from './lib/render.js'
 import { defineTool } from './lib/host.js'
@@ -323,6 +324,100 @@ export function apply(ctx) {
     },
     async execute(args) {
       return { source: 'trkb', ...status({ libraryId: args.library_id }) }
+    },
+  }))
+
+  // ---- trkb_db_import -----------------------------------------------------
+  ctx.tools.register(defineTool({
+    name: 'trkb_db_import',
+    description: [
+      '把数据库的表结构（DDL）导入成一个可路由的"数据库地图"资料库。',
+      '解析 CREATE TABLE 语句，提取表名、字段、主键、外键关联与注释，',
+      '按业务域自动分组，生成和普通资料库一样的分层导航。',
+      '之后可以用 trkb_query 问「订单和退款怎么关联」「商品库存存在哪张表」。',
+      '支持 MySQL 与 PostgreSQL 两种方言。只做静态解析，不执行任何 SQL。',
+      '用户可以用 mysqldump --no-data 或 pg_dump --schema-only 导出结构后贴入。',
+    ].join(' '),
+    parameters: {
+      sql_text: {
+        type: 'string',
+        required: true,
+        description: 'DDL 文本内容（CREATE TABLE 语句）。',
+      },
+      title: {
+        type: 'string',
+        description: '资料库名称，例如「电商系统」。默认「数据库地图」。',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: true,
+        properties: {
+          library_id: { type: 'string', required: true },
+          tables: { type: 'integer', required: true },
+          domains: { type: 'integer', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: [
+          `数据库地图已建立：${value.title}（${value.library_id}）`,
+          `解析出 ${value.tables} 张表，归为 ${value.domains} 个业务域，${value.chunks} 个检索片段`,
+          value.errors?.length ? `有 ${value.errors.length} 条语句未能解析：${value.errors.slice(0, 3).join('; ')}` : '',
+          '',
+          '现在可以用 trkb_query 提问了，比如：',
+          '  · 订单和退款是怎么关联的',
+          '  · 商品库存存在哪张表',
+          '  · 用户下单后可以退款吗',
+          '',
+          `耗时 ${value.elapsed_ms} ms。`,
+        ].filter(Boolean).join('\n'),
+      }],
+    },
+    async execute(args) {
+      const sqlText = String(args.sql_text ?? '').trim()
+      if (!sqlText) throw new Error('sql_text 不能为空')
+      if (!/CREATE\s+TABLE/i.test(sqlText)) {
+        throw new Error('没有找到 CREATE TABLE 语句。请贴入建表语句，或用 mysqldump --no-data 导出结构。')
+      }
+
+      const title = String(args.title ?? '数据库地图').trim()
+      // 用标题派生索引目录，同一个标题重建会覆盖
+      const libId = `db-${Buffer.from(title).toString('hex').slice(0, 8)}`
+      const dataDir = libraryDir(libId)
+
+      const result = await importDdl({ sqlText, dataDir, title })
+
+      upsertLibrary({
+        library_id: result.library_id,
+        library_path: `数据库：${title}`,
+        data_dir: result.data_dir,
+        library_class: 'small',
+        depth: 'standard',
+        allow_slice: true,
+        files: result.tables,
+        chunks: result.chunks,
+        partitions: result.domains,
+        total_bytes: 0,
+        schema_version: 1,
+        built_at: new Date().toISOString(),
+        elapsed_ms: result.elapsed_ms,
+        rejected: 0,
+        unreadable: 0,
+        kind: 'database',
+      })
+      try { writeState({ withTrees: false }) } catch { /* 状态文件写失败不影响导入 */ }
+
+      return {
+        library_id: result.library_id,
+        title,
+        tables: result.tables,
+        domains: result.domains,
+        chunks: result.chunks,
+        errors: result.errors,
+        elapsed_ms: result.elapsed_ms,
+      }
     },
   }))
 
