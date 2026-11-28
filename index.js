@@ -54,6 +54,11 @@ async function revealPath(target) {
 
 export function apply(ctx) {
   const log = (msg) => ctx.logger?.debug?.(`[trkb] ${msg}`)
+  // 同时打到 info，方便在宿主日志里看到注册结果
+  const note = (msg) => {
+    log(msg)
+    try { ctx.logger?.info?.(`[trkb] ${msg}`) } catch { /* logger 不可用 */ }
+  }
 
   // ---- 给面板提供数据的 HTTP 路由 -----------------------------------------
   //
@@ -62,8 +67,11 @@ export function apply(ctx) {
   // 保证界面看到的是当前真实状态。
   const webServer = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined
   if (webServer && typeof webServer.register === 'function') {
+    // 直接用 register 返回的 disposer 挂到 ctx.effect 上：
+    // ctx.effect 需要的是「清理函数」，而不是「注册函数本身」。
+    // 之前的写法把注册放进 effect 回调里，回调没被调用时路由就永远不存在。
     try {
-      ctx.effect(() => webServer.register({
+      const disposeState = webServer.register({
         kind: 'exact',
         path: '/trkb/state.json',
         resource: async () => {
@@ -71,9 +79,10 @@ export function apply(ctx) {
           if (!result.ok) return Response.json({ error: result.error }, { status: 500 })
           return Response.json(readState() ?? { libraries: [] })
         },
-      }), 'trkb state route')
+      })
+      if (typeof disposeState === 'function') ctx.effect(() => disposeState)
 
-      ctx.effect(() => webServer.register({
+      const disposeReveal = webServer.register({
         kind: 'exact',
         path: '/trkb/reveal',
         resource: async (request) => {
@@ -81,14 +90,15 @@ export function apply(ctx) {
           const outcome = await revealPath(url.searchParams.get('path') ?? '')
           return Response.json(outcome, { status: outcome.ok ? 200 : 400 })
         },
-      }), 'trkb reveal route')
+      })
+      if (typeof disposeReveal === 'function') ctx.effect(() => disposeReveal)
 
-      log('http routes registered')
+      note('http routes registered: /trkb/state.json, /trkb/reveal')
     } catch (err) {
-      log(`http route 注册失败：${err?.message ?? err}`)
+      note(`http route 注册失败：${err?.message ?? err}`)
     }
   } else {
-    log('webServer 不可用，面板将无法读取数据')
+    note('webServer 不可用，面板将无法读取数据')
   }
 
   // 启动时先写一次，避免首次打开面板时是空的
