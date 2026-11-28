@@ -15,9 +15,12 @@ window.__ModuleLoader__.load({
   factory(require, host) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback, useMemo } = React
+    const { useState, useEffect, useCallback, useMemo, createContext } = React
 
     const PANEL_ID = 'trkb'
+
+    /** Host 通道由 apply 注入，面板通过它读取数据。 */
+    const HostContext = createContext(null)
 
     const styles = {
       wrap: { padding: '24px', maxWidth: 900, margin: '0 auto', fontFamily: 'inherit', fontSize: 14 },
@@ -162,6 +165,7 @@ window.__ModuleLoader__.load({
     }
 
     function Panel() {
+      const host = React.useContext(HostContext)
       const [state, setState] = useState({ loading: true })
       const [selectedId, setSelectedId] = useState(null)
       const [treeState, setTreeState] = useState({ loading: false })
@@ -321,6 +325,20 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        // 探测可用的 host 通道。
+        // 不把 'remote.trkb' 写进 inject：一旦 Host 侧注册失败，
+        // 整个客户端插件会一直挂起，连面板都渲染不出来。
+        // 这里改为运行时探测，取不到时面板给出明确提示。
+        const probe = () => {
+          for (const key of ['remote.trkb', 'remote', 'host']) {
+            try {
+              const v = ctx.get(key)
+              if (v && typeof v.call === 'function') return v
+            } catch { /* 取不到就试下一个 */ }
+          }
+          return null
+        }
+
         const disposers = []
 
         disposers.push(ctx.slots.register({
@@ -330,10 +348,14 @@ window.__ModuleLoader__.load({
           label: () => '树途资料库',
         }, PanelIcon))
 
+        // 面板每次渲染时重新探测，避免在 Host 服务晚到的情况下固化成空
+        const Wrapped = function TrkbPanelRoot() {
+          return h(HostContext.Provider, { value: probe() }, h(Panel))
+        }
         disposers.push(ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
-        }, Panel))
+        }, Wrapped))
 
         return () => {
           for (const d of disposers) {

@@ -12,7 +12,7 @@ import { join, relative, sep } from 'node:path'
 import { listLibraries, trkbRoot } from './lib/config.js'
 import { init, query, status } from './lib/tree.js'
 import { defineTool } from './lib/host.js'
-import { buildRemoteService } from './lib/remote.js'
+import { buildRemoteService, mountRemoteService } from './lib/remote.js'
 
 export const name = 'tree-route-kb'
 
@@ -152,19 +152,12 @@ export function apply(ctx) {
 
   // 挂载 Remote 服务，面板才能 host.call('trkb/...')
   //
-  // ctx.plugin() 返回一个 fiber（PromiseLike）。服务在 fiber 启动过程中
-  // 由 TypertRemoteService 构造函数注册，因此这里必须等它真正 settle，
-  // 否则面板可能在服务出现前就发起调用。
-  let remoteFiber
-  try {
-    remoteFiber = ctx.plugin(TrkbRemote)
-    Promise.resolve(remoteFiber).then(
-      () => log('remote service active'),
-      (err) => log(`remote service 启动失败：${err?.message ?? err}`),
-    )
-  } catch (err) {
-    log(`remote service 挂载失败：${err?.message ?? err}`)
-  }
+  // Service 构造函数会在当前 Context 上同步注册服务名，
+  // 所以这里直接实例化，不走 ctx.plugin 的异步 fiber 流程。
+  const mounted = mountRemoteService(ctx, TrkbRemote)
+  log(mounted.ok
+    ? `remote service ${mounted.already ? 'already present' : 'registered'}`
+    : `remote service 注册失败：${mounted.error}`)
 
   // ---- trkb_init ----------------------------------------------------------
   ctx.tools.register(defineTool({
